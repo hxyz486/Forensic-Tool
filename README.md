@@ -4,6 +4,14 @@
 
 ## 最新版本
 
+**v3.0.0（2026-12-10）** · [下载 Windows x64 安装程序](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.0/HXY-Tool-v3.0.0-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.0)
+
+桌面版迁移到 Tauri 2，重新设计了工具目录和工具页面。安装包内含 Python 运行时、OCR 组件和 Hy-MT2 1.8B 离线翻译模型。首次启动会检查 HXY 激活状态，同机的有效授权可继续使用。
+
+安装程序 SHA-256 为 `a328784d6317fcc381354f30284edbff4552cdc27601a33936ed6a086b1a19bd`。
+
+## 历史版本
+
 **v2.0.0-20261112（2026-11-12）**：[下载完整 Windows 包](https://github.com/hxyz486/Forensic-Tool/releases/download/v2.0.0-20261112/HXY-Tool-2.0.0-20261112-win64.zip) · [发布说明与签名附件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v2.0.0-20261112)
 
 完整内置 Hy-MT2 1.8B Q4_K_M 翻译模型及运行组件。请完整解压，进入 `tool` 目录运行 `HXY-Tool.exe`。模型位于 `plugins/toolbox/translate/models/`，无需另行下载。
