@@ -4,13 +4,25 @@
 
 ## 最新版本
 
+**v3.0.1（2026-12-11）** · [下载 Windows x64 安装包](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.1/HXY-Tool-v3.0.1-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.1) · [博客图集](https://hxyz486.github.io/posts/hxy-tool-v3.0.1.html)
+
+工具页统一浅色与深色配色，做题笔记使用纯文本编辑，SSH 终端更新显示面板，智能拼图可从文件夹自动还原矩形碎块。安装包内含 Hy-MT2 1.8B 离线翻译模型，同机的有效授权可继续使用。
+
+安装包 SHA-256 为 `3760f438dcb43e1d7ab43643e3d676d2c7fa413bb1831fffa78630dbd7a60819`。
+
+[下载全部 23 张截图](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.1/HXY-Tool-v3.0.1-screenshots.zip)
+
+[![HXY 工具箱做题笔记](https://hxyz486.github.io/assets/posts/hxy-tool-v3.0.1/notebook.webp)](https://hxyz486.github.io/posts/hxy-tool-v3.0.1.html)
+
+## 历史版本
+
 **v3.0.0（2026-12-10）** · [下载 Windows x64 安装程序](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.0/HXY-Tool-v3.0.0-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.0)
 
 桌面版迁移到 Tauri 2，重新设计了工具目录和工具页面。安装包内含 Python 运行时、OCR 组件和 Hy-MT2 1.8B 离线翻译模型。首次启动会检查 HXY 激活状态，同机的有效授权可继续使用。
 
 安装程序 SHA-256 为 `a328784d6317fcc381354f30284edbff4552cdc27601a33936ed6a086b1a19bd`。
 
-## 历史版本
+
 
 **v2.0.0-20261112（2026-11-12）**：[下载完整 Windows 包](https://github.com/hxyz486/Forensic-Tool/releases/download/v2.0.0-20261112/HXY-Tool-2.0.0-20261112-win64.zip) · [发布说明与签名附件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v2.0.0-20261112)
 
