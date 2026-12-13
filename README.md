@@ -4,6 +4,18 @@
 
 ## 最新版本
 
+**v3.0.2（2026-12-13）** · [下载 Windows x64 安装包](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.2/HXY-Tool-v3.0.2-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.2) · [博客更新说明](https://hxyz486.github.io/posts/hxy-tool-v3.0.2.html)
+
+「全流程拼图」默认打开「智能拼图」，原来的「超级拼接」改名为「拼接」。安装包约 1.41 GB，内含 Hy-MT2 1.8B 离线翻译模型，同机的有效授权可继续使用。
+
+安装包 SHA-256 为 `9e793a0d7c1cc6888581f51f4596270864c258faaafb7fee3b651eb2b2ca9af4`。
+
+[下载全部 24 张截图](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.2/HXY-Tool-v3.0.2-screenshots.zip)
+
+[![HXY 工具箱智能拼图](https://hxyz486.github.io/assets/posts/hxy-tool-v3.0.2/jigsaw.webp)](https://hxyz486.github.io/posts/hxy-tool-v3.0.2.html)
+
+## 历史版本
+
 **v3.0.1（2026-12-11）** · [下载 Windows x64 安装包](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.1/HXY-Tool-v3.0.1-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.1) · [博客图集](https://hxyz486.github.io/posts/hxy-tool-v3.0.1.html)
 
 工具页统一浅色与深色配色，做题笔记使用纯文本编辑，SSH 终端更新显示面板，智能拼图可从文件夹自动还原矩形碎块。安装包内含 Hy-MT2 1.8B 离线翻译模型，同机的有效授权可继续使用。
@@ -13,8 +25,6 @@
 [下载全部 23 张截图](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.1/HXY-Tool-v3.0.1-screenshots.zip)
 
 [![HXY 工具箱做题笔记](https://hxyz486.github.io/assets/posts/hxy-tool-v3.0.1/notebook.webp)](https://hxyz486.github.io/posts/hxy-tool-v3.0.1.html)
-
-## 历史版本
 
 **v3.0.0（2026-12-10）** · [下载 Windows x64 安装程序](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.0/HXY-Tool-v3.0.0-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.0)
 
