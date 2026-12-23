@@ -1,0 +1,924 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>WebRTC 直连聊天</title>
+<style>
+/* ============================================================
+   DESIGN TOKENS — Blue Theme
+   ============================================================ */
+:root {
+  --bg-root:        #0a0e14;
+  --bg-surface:     #101520;
+  --bg-card:        #161c2a;
+  --bg-elevated:    #1c2333;
+  --bg-input:       #141b26;
+  --bg-overlay:     rgba(0,0,0,0.6);
+
+  --accent:         #3b82f6;
+  --accent-hover:   #60a5fa;
+  --accent-pressed: #2563eb;
+  --accent-muted:   rgba(59,130,246,0.10);
+  --accent-glow:    rgba(59,130,246,0.25);
+
+  --text-primary:   #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted:     #556278;
+
+  --success:        #43d9ad;
+  --danger:         #f85149;
+
+  --bubble-self:    #0f264a;
+  --bubble-other:   #1a2235;
+  --bubble-self-border: rgba(59,130,246,0.35);
+  --bubble-other-border: rgba(148,163,184,0.12);
+
+  --border:         #1e293b;
+  --border-light:   #273348;
+
+  --shadow-sm:  0 1px 2px rgba(0,0,0,0.4);
+  --shadow-md:  0 4px 16px rgba(0,0,0,0.5);
+  --shadow-lg:  0 8px 32px rgba(0,0,0,0.6);
+
+  --radius-sm:  6px;
+  --radius-md:  10px;
+  --radius-lg:  16px;
+  --radius-xl:  20px;
+  --radius-full: 9999px;
+
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+
+  --font-sans: "Microsoft YaHei UI","PingFang SC",-apple-system,Segoe UI,sans-serif;
+  --font-mono: "Cascadia Code","Fira Code","Consolas",monospace;
+  --text-xs:   .75rem;
+  --text-sm:   .8125rem;
+  --text-base: .9375rem;
+  --text-lg:   1.125rem;
+
+  --ease-out: cubic-bezier(0.16,1,0.3,1);
+  --duration-fast: 150ms;
+  --duration-normal: 250ms;
+
+  --header-h: 52px;
+  --tab-h: 42px;
+}
+
+*,*::before,*::after { margin:0; padding:0; box-sizing:border-box; }
+html,body { height:100%; overflow:hidden; }
+body {
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  color: var(--text-primary);
+  background: var(--bg-root);
+  display: flex;
+  flex-direction: column;
+  -webkit-font-smoothing: antialiased;
+}
+input,button { font-family:inherit; font-size:inherit; }
+input:focus { outline:none; }
+
+/* ============================================================
+   HEADER
+   ============================================================ */
+#header {
+  flex-shrink:0;
+  height: var(--header-h);
+  display: flex;
+  align-items: center;
+  padding: 0 var(--space-4);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  gap: var(--space-2);
+  user-select: none;
+}
+#header h1 { font-size:var(--text-lg); font-weight:600; color:var(--accent); }
+.header-badge {
+  font-size: var(--text-xs);
+  background: var(--accent-muted);
+  color: var(--accent);
+  padding: 2px 10px;
+  border-radius: var(--radius-full);
+  border: 1px solid rgba(59,130,246,0.2);
+}
+.header-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+#statusDot {
+  width: 9px; height: 9px;
+  border-radius: 50%;
+  background: #444;
+  transition: background var(--duration-fast);
+}
+#statusDot.on { background: var(--success); box-shadow: 0 0 6px rgba(67,217,173,0.5); }
+#statusDot.off { background: #444; }
+#statusText { font-size: var(--text-xs); color: var(--text-muted); }
+
+/* ============================================================
+   TAB BAR
+   ============================================================ */
+#tab-bar {
+  flex-shrink:0;
+  display: flex;
+  height: var(--tab-h);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0 var(--space-3);
+  gap: var(--space-1);
+  user-select: none;
+}
+.tab-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: 0 var(--space-4);
+  height: 100%;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-secondary);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out);
+  margin-bottom: -1px;
+}
+.tab-btn:hover { color: var(--text-primary); }
+.tab-btn.active { color: var(--accent); border-bottom-color: var(--accent); }
+
+/* ============================================================
+   TAB PANELS
+   ============================================================ */
+.tab-panel { display: none; width:100%; height:100%; }
+.tab-panel.active { display: flex; }
+#panel-config.active { align-items:center; justify-content:center; }
+#panel-chat.active { flex-direction:column; }
+
+/* ============================================================
+   CONFIG CARD
+   ============================================================ */
+.config-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-8) var(--space-6);
+  width: 420px;
+  max-width: calc(100vw - var(--space-8));
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+.config-card h2 {
+  font-size: var(--text-lg);
+  font-weight: 600;
+  text-align: center;
+  color: var(--accent);
+}
+.form-row {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+.form-row label {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  font-weight: 500;
+}
+.form-row input {
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  transition: border-color var(--duration-fast) var(--ease-out);
+  width: 100%;
+}
+.form-row input:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-muted);
+}
+.form-row input::placeholder { color: var(--text-muted); }
+.form-row-inline {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.form-row-inline .form-row { flex:1; }
+.form-row-inline .form-row.shrink { flex:0 0 100px; }
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  padding: 10px 24px;
+  border: none;
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-out);
+  background: var(--accent);
+  color: #fff;
+  white-space: nowrap;
+}
+.btn:hover { background: var(--accent-hover); }
+.btn:active { background: var(--accent-pressed); }
+.btn:disabled { opacity:0.4; cursor:not-allowed; background: var(--accent); }
+.btn-ghost {
+  background: transparent;
+  color: var(--text-secondary);
+  border: 1px solid var(--border);
+}
+.btn-ghost:hover { background: var(--bg-elevated); color: var(--text-primary); }
+.btn-block { width:100%; }
+.btn-sm { padding:6px 16px; font-size:var(--text-xs); }
+.btn-danger { background: var(--danger); }
+.btn-danger:hover { background: #e03a32; }
+
+.config-status {
+  font-size: var(--text-xs);
+  color: var(--text-muted);
+  text-align: center;
+  min-height: 1.2em;
+}
+.config-status.error { color: var(--danger); }
+.config-status.ok { color: var(--success); }
+
+.room-section {
+  border-top: 1px solid var(--border);
+  padding-top: var(--space-4);
+  margin-top: var(--space-1);
+}
+.room-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: center;
+}
+.room-code-display {
+  text-align: center;
+  font-size: 1.5rem;
+  font-weight: 700;
+  color: var(--accent);
+  letter-spacing: 4px;
+  user-select: all;
+  padding: var(--space-2) 0;
+  cursor: copy;
+}
+.hint { font-size: var(--text-xs); color: var(--text-muted); }
+
+/* ============================================================
+   CHAT
+   ============================================================ */
+#chat-msgs {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-height: 0;
+}
+#chat-msgs::-webkit-scrollbar { width:5px; }
+#chat-msgs::-webkit-scrollbar-thumb { background: var(--border-light); border-radius:3px; }
+
+.bubble {
+  padding: 8px 14px;
+  border-radius: var(--radius-md);
+  max-width: 80%;
+  word-break: break-word;
+  line-height: 1.55;
+  font-size: var(--text-sm);
+}
+.bubble.me {
+  align-self: flex-end;
+  background: var(--bubble-self);
+  border: 1px solid var(--bubble-self-border);
+  border-bottom-right-radius: 4px;
+}
+.bubble.other {
+  align-self: flex-start;
+  background: var(--bubble-other);
+  border: 1px solid var(--bubble-other-border);
+  border-bottom-left-radius: 4px;
+}
+.bubble.system {
+  align-self: center;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--text-xs);
+  max-width: 100%;
+  text-align: center;
+  padding: 4px 0;
+  border: none;
+}
+.bubble .sender {
+  font-size: var(--text-xs);
+  color: var(--accent);
+  margin-bottom: 2px;
+  font-weight: 500;
+}
+.bubble.me .sender { color: var(--accent-hover); }
+
+/* ============================================================
+   CHAT INPUT — NEVER DISABLED IN HTML
+   ============================================================ */
+#chat-input-row {
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border-top: 1px solid var(--border);
+  background: var(--bg-surface);
+  flex-shrink: 0;
+}
+#chat-input-row input {
+  flex: 1;
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  color: var(--text-primary);
+  padding: 10px 16px;
+  border-radius: var(--radius-full);
+  font-size: var(--text-sm);
+  transition: border-color var(--duration-fast);
+  outline: none;
+}
+#chat-input-row input:focus { border-color: var(--accent); }
+#chat-input-row input::placeholder { color: var(--text-muted); }
+#chat-input-row .send-btn {
+  border-radius: var(--radius-full);
+  padding: 10px 22px;
+}
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+@media (max-width:480px) {
+  .config-card { padding: var(--space-6) var(--space-4); width:100%; }
+  .form-row-inline { flex-direction:column; }
+  .form-row-inline .form-row.shrink { flex:auto; max-width:none; }
+}
+</style>
+</head>
+<body>
+
+<!-- ===== HEADER ===== -->
+<div id="header">
+  <h1>WebRTC 直连聊天</h1>
+  <span class="header-badge">P2P</span>
+  <div class="header-right">
+    <a href="https://github.com/hxyz486/Forensic-Tool/tree/v1.0.0" target="_blank" rel="noopener noreferrer" style="color:inherit;font-size:12px">源码 · AGPL-3.0-only</a>
+    <span id="statusText">未连接</span>
+    <div id="statusDot" class="off"></div>
+  </div>
+</div>
+
+<!-- ===== TAB BAR ===== -->
+<nav id="tab-bar">
+  <button class="tab-btn active" data-tab="tab-config">⚙ 连接配置</button>
+  <button class="tab-btn" data-tab="tab-chat">💬 聊天室</button>
+</nav>
+
+<!-- ===== APP ===== -->
+<div id="app" style="flex:1;display:flex;overflow:hidden;">
+
+  <!-- ===== PANEL: 连接配置 ===== -->
+  <div id="panel-config" class="tab-panel active">
+    <div class="config-card">
+      <h2>⚙ 连接配置</h2>
+
+      <div class="form-row">
+        <label>昵称</label>
+        <input id="inputNick" placeholder="输入昵称" maxlength="20" autocomplete="off">
+      </div>
+
+      <div class="form-row-inline">
+        <div class="form-row">
+          <label>信令服务器地址</label>
+          <input id="inputIp" value="127.0.0.1" placeholder="服务器 IP" autocomplete="off">
+        </div>
+        <div class="form-row shrink">
+          <label>端口</label>
+          <input id="inputPort" value="8766" placeholder="端口" autocomplete="off">
+        </div>
+      </div>
+
+      <div class="form-row-inline" style="gap:var(--space-2)">
+        <button class="btn btn-block" id="btnConnect">连接</button>
+        <button class="btn btn-ghost btn-block" id="btnDisconnect" disabled>断开</button>
+      </div>
+
+      <div class="config-status" id="configStatus">输入信令服务器地址后点击"连接"</div>
+
+      <!-- Room Section -->
+      <div class="room-section" id="roomSection">
+        <div class="form-row" style="gap:var(--space-2)">
+          <label>房间</label>
+          <div class="room-row">
+            <button class="btn btn-sm" id="btnCreateRoom" disabled>创建房间</button>
+            <span class="hint">或</span>
+            <input id="inputRoom" placeholder="输入房间号" disabled style="background:var(--bg-input);border:1px solid var(--border);color:var(--text-primary);padding:8px 12px;border-radius:var(--radius-sm);flex:1;min-width:80px;font-size:var(--text-xs);">
+            <button class="btn btn-sm btn-ghost" id="btnJoinRoom" disabled>加入</button>
+          </div>
+        </div>
+        <div id="roomInfo" style="margin-top:var(--space-2);min-height:2em">
+          <span class="hint">请先连接到信令服务器</span>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== PANEL: 聊天室 ===== -->
+  <div id="panel-chat" class="tab-panel">
+    <div style="flex:1;display:flex;flex-direction:column;min-height:0;width:100%">
+      <div id="chat-msgs">
+        <div class="bubble system">建立 P2P 直连后即可开始聊天</div>
+      </div>
+      <div id="chat-input-row">
+        <input id="chatInput" placeholder="等待 P2P 连接..." autocomplete="off">
+        <button class="btn send-btn" id="btnSend">发送</button>
+      </div>
+    </div>
+  </div>
+
+</div>
+
+<script>
+// =========================================================================
+// State
+// =========================================================================
+var ws = null;
+var pc = null;
+var dc = null;
+var roomId = null;
+var isCreator = false;
+var inRoom = false;
+var myNick = '';
+var peerNick = '';
+var p2pReady = false;     // DataChannel open?
+
+// localStorage keys
+var LS_IP   = 'wrtc_ip';
+var LS_PORT = 'wrtc_port';
+var LS_NICK = 'wrtc_nick';
+
+// =========================================================================
+// DOM refs
+// =========================================================================
+function $(id) { return document.getElementById(id); }
+var inputNick     = $('inputNick');
+var inputIp       = $('inputIp');
+var inputPort     = $('inputPort');
+var inputRoom     = $('inputRoom');
+var btnConnect    = $('btnConnect');
+var btnDisconnect = $('btnDisconnect');
+var btnCreate     = $('btnCreateRoom');
+var btnJoin       = $('btnJoinRoom');
+var btnSend       = $('btnSend');
+var chatInput     = $('chatInput');
+var chatMsgs      = $('chat-msgs');
+var configStatus  = $('configStatus');
+var roomInfo      = $('roomInfo');
+var statusText    = $('statusText');
+var statusDot     = $('statusDot');
+var tabBtns       = document.querySelectorAll('.tab-btn');
+var panelConfig   = $('panel-config');
+var panelChat     = $('panel-chat');
+
+// =========================================================================
+// Utils
+// =========================================================================
+function _esc(s) { var d=document.createElement('div'); d.textContent=s; return d.innerHTML; }
+
+function setOnline(on) {
+  statusDot.className = on ? 'on' : 'off';
+  statusText.textContent = on ? '已连接' : '未连接';
+  btnConnect.disabled = on;
+  btnDisconnect.disabled = !on;
+  btnCreate.disabled = !on;
+  inputRoom.disabled = !on;
+  btnJoin.disabled = !on;
+}
+
+function setConfigStatus(text, type) {
+  configStatus.textContent = text;
+  configStatus.className = 'config-status' + (type ? ' ' + type : '');
+}
+
+function addSystemMsg(text) {
+  var el = document.createElement('div');
+  el.className = 'bubble system';
+  el.textContent = text;
+  chatMsgs.appendChild(el);
+  chatMsgs.scrollTop = chatMsgs.scrollHeight;
+}
+
+function addChatMsg(text, sender, isMe) {
+  var el = document.createElement('div');
+  el.className = 'bubble ' + (isMe ? 'me' : 'other');
+  el.innerHTML = '<div class="sender">' + _esc(sender) + '</div>' + _esc(text);
+  chatMsgs.appendChild(el);
+  chatMsgs.scrollTop = chatMsgs.scrollHeight;
+}
+
+function p2pStatus(ready) {
+  p2pReady = ready;
+  chatInput.placeholder = ready ? '输入消息...' : (pc ? 'P2P 连接中...' : '等待 P2P 连接...');
+}
+
+function sendSignal(data) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify(data));
+  }
+}
+
+// =========================================================================
+// Persistence
+// =========================================================================
+function loadConfig() {
+  try {
+    if (localStorage.getItem(LS_IP))   inputIp.value   = localStorage.getItem(LS_IP);
+    if (localStorage.getItem(LS_PORT)) inputPort.value = localStorage.getItem(LS_PORT);
+    if (localStorage.getItem(LS_NICK)) inputNick.value = localStorage.getItem(LS_NICK);
+  } catch(e) {}
+}
+function saveConfig() {
+  try {
+    localStorage.setItem(LS_IP,   inputIp.value.trim());
+    localStorage.setItem(LS_PORT, inputPort.value.trim());
+    if (inputNick.value.trim()) localStorage.setItem(LS_NICK, inputNick.value.trim());
+  } catch(e) {}
+}
+loadConfig();
+
+// =========================================================================
+// Auto-detect: 通过 HTTP 访问时自动填当前服务器地址
+// =========================================================================
+(function(){
+  if (window.location.protocol === 'http:') {
+    var host = window.location.hostname;
+    // The client is embedded through the main HXY backend page, but the
+    // WebRTC signaling server runs on its own fixed local port.
+    var port = '8766';
+    inputIp.value   = host;
+    inputPort.value = port;
+    // 如果没有保存过昵称，生成一个默认的
+    if (!localStorage.getItem(LS_NICK)) {
+      var defaultNick = '用户' + Math.random().toString(36).slice(2,6);
+      inputNick.value = defaultNick;
+    }
+    saveConfig();
+  }
+})();
+
+// =========================================================================
+// Tab Switching
+// =========================================================================
+function switchTab(tabId) {
+  for (var i = 0; i < tabBtns.length; i++) {
+    var b = tabBtns[i];
+    b.classList.toggle('active', b.getAttribute('data-tab') === tabId);
+  }
+  panelConfig.classList.toggle('active', tabId === 'tab-config');
+  panelChat.classList.toggle('active', tabId === 'tab-chat');
+  if (tabId === 'tab-chat') {
+    setTimeout(function(){ chatMsgs.scrollTop = chatMsgs.scrollHeight; }, 50);
+  }
+}
+for (var i = 0; i < tabBtns.length; i++) {
+  (function(btn){
+    btn.addEventListener('click', function(){ switchTab(btn.getAttribute('data-tab')); });
+  })(tabBtns[i]);
+}
+
+// =========================================================================
+// Signaling Connection
+// =========================================================================
+btnConnect.addEventListener('click', function(){
+  var ip   = inputIp.value.trim()   || '127.0.0.1';
+  var port = inputPort.value.trim() || '8766';
+  myNick  = inputNick.value.trim() || ('用户' + Math.random().toString(36).slice(2,6));
+  if (!inputNick.value.trim()) inputNick.value = myNick;
+  saveConfig();
+  connectSignal('ws://' + ip + ':' + port + '/signal');
+});
+
+btnDisconnect.addEventListener('click', disconnectAll);
+
+function connectSignal(url) {
+  if (ws && ws.readyState === WebSocket.OPEN) return;
+  setConfigStatus('连接中...');
+  if (ws) try { ws.close(); } catch(e) {}
+  ws = new WebSocket(url);
+
+  ws.onopen = function(){
+    setOnline(true);
+    setConfigStatus('已连接，请创建或加入房间', 'ok');
+  };
+
+  ws.onclose = function(){
+    setOnline(false);
+    setConfigStatus('信令服务器已断开', 'error');
+    cleanupRoom();
+    p2pStatus(false);
+  };
+
+  ws.onerror = function(){
+    setConfigStatus('❌ 连接失败，请检查地址和端口', 'error');
+    ws = null;
+    setOnline(false);
+  };
+
+  ws.onmessage = function(e){
+    try { handleSignal(JSON.parse(e.data)); }
+    catch(_) {}
+  };
+}
+
+function disconnectAll() {
+  cleanupP2P();
+  if (ws) { ws.close(); ws = null; }
+  cleanupRoom();
+  setOnline(false);
+  setConfigStatus('已断开');
+  chatMsgs.innerHTML = '<div class="bubble system">建立 P2P 直连后即可开始聊天</div>';
+  p2pStatus(false);
+}
+
+function cleanupRoom() {
+  inRoom = false; roomId = null; isCreator = false;
+  updateRoomUI();
+}
+function cleanupP2P() {
+  if (dc) { dc.close(); dc = null; }
+  if (pc) { pc.close(); pc = null; }
+  peerNick = '';
+  p2pStatus(false);
+}
+
+// =========================================================================
+// Room
+// =========================================================================
+function updateRoomUI() {
+  if (inRoom && roomId) {
+    roomInfo.innerHTML =
+      '<div class="room-code-display" id="roomCodeDisplay">' + roomId + '</div>' +
+      '<div class="hint" style="text-align:center">' +
+        (isCreator ? '将此房间号发给对方加入' : '已加入房间') +
+        ' <span style="color:var(--text-muted)">(点击房间号复制)</span>' +
+      '</div>';
+    var codeEl = $('roomCodeDisplay');
+    if (codeEl) {
+      codeEl.addEventListener('click', function(){
+        try { navigator.clipboard.writeText(roomId); } catch(e) {}
+      });
+    }
+  } else {
+    roomInfo.innerHTML = '<span class="hint">' + (ws ? '创建或加入一个房间' : '请先连接到信令服务器') + '</span>';
+  }
+}
+
+btnCreate.addEventListener('click', function(){
+  if (!ws || ws.readyState !== WebSocket.OPEN) { setConfigStatus('❌ 请先连接', 'error'); return; }
+  sendSignal({ type: 'create' });
+  addSystemMsg('正在创建房间...');
+});
+
+btnJoin.addEventListener('click', function(){
+  var code = inputRoom.value.trim();
+  if (!code) { setConfigStatus('❌ 请输入房间号', 'error'); return; }
+  if (!ws || ws.readyState !== WebSocket.OPEN) { setConfigStatus('❌ 请先连接', 'error'); return; }
+  sendSignal({ type: 'join', room: code });
+  addSystemMsg('正在加入房间 ' + code + '...');
+});
+
+inputRoom.addEventListener('keydown', function(e){ if (e.key === 'Enter') btnJoin.click(); });
+
+// =========================================================================
+// Signal Protocol Handler
+// =========================================================================
+function handleSignal(data) {
+  switch (data.type) {
+    case 'created':
+      roomId = data.room; inRoom = true; isCreator = true;
+      setConfigStatus('✅ 房间已创建: ' + roomId, 'ok');
+      updateRoomUI();
+      addSystemMsg('📋 房间号: ' + roomId + '  — 发给对方加入');
+      break;
+
+    case 'joined':
+      roomId = data.room; inRoom = true; isCreator = false;
+      setConfigStatus('✅ 已加入房间', 'ok');
+      updateRoomUI();
+      break;
+
+    case 'history':
+      if (data.messages && data.messages.length > 0) {
+        addSystemMsg('📜 加载了 ' + data.messages.length + ' 条历史消息');
+        var ml = myNick.toLowerCase();
+        for (var i = 0; i < data.messages.length; i++) {
+          var m = data.messages[i];
+          addChatMsg(m.text, m.sender, m.sender.toLowerCase() === ml);
+        }
+      }
+      break;
+
+    case 'peer_joined':
+      setConfigStatus('📡 对方已加入，建立 P2P 连接中...');
+      addSystemMsg('📡 对方已加入，正在建立直连...');
+      if (isCreator) startWebRTC();
+      break;
+
+    case 'offer':   handleOffer(data);   break;
+    case 'answer':  handleAnswer(data);  break;
+    case 'ice':     handleIce(data);     break;
+
+    case 'peer_left':
+      setConfigStatus('对方已离开');
+      addSystemMsg('🔌 对方已离开');
+      cleanupP2P();
+      break;
+
+    case 'error':
+      setConfigStatus('❌ ' + data.text, 'error');
+      addSystemMsg('⚠️ ' + data.text);
+      break;
+  }
+}
+
+// =========================================================================
+// WebRTC
+// =========================================================================
+var STUN = { iceServers: [] };  // 本地连接不需要 STUN
+
+function initPC() {
+  pc = new RTCPeerConnection(STUN);
+
+  pc.onicecandidate = function(e){
+    if (e.candidate) sendSignal({ type: 'ice', candidate: e.candidate.toJSON() });
+  };
+
+  pc.onicegatheringstatechange = function(){
+    if (pc.iceGatheringState === 'complete') addSystemMsg('📡 ICE 候选收集完成');
+  };
+
+  pc.oniceconnectionstatechange = function(){
+    addSystemMsg('📡 ICE: ' + pc.iceConnectionState);
+    if (pc.iceConnectionState === 'failed') {
+      addSystemMsg('❌ ICE 连接失败 — 可能是网络/防火墙问题，请尝试重新创建房间');
+    }
+  };
+
+  pc.onconnectionstatechange = function(){
+    addSystemMsg('📡 连接状态: ' + pc.connectionState);
+    if (pc.connectionState === 'connected') {
+      setConfigStatus('✅ P2P 直连已建立', 'ok');
+      addSystemMsg('✅ P2P 直连已建立，消息不经过服务器');
+    } else if (pc.connectionState === 'failed') {
+      addSystemMsg('❌ P2P 连接失败 — 请检查网络或重新创建房间');
+      p2pStatus(false);
+    } else if (pc.connectionState === 'disconnected') {
+      addSystemMsg('🔌 P2P 连接断开');
+      p2pStatus(false);
+    }
+  };
+}
+
+function startWebRTC() {
+  initPC();
+  dc = pc.createDataChannel('chat');
+  setupDC(dc);
+  addSystemMsg('📡 正在创建 Offer...');
+
+  pc.createOffer()
+    .then(function(o){ return pc.setLocalDescription(o); })
+    .then(function(){
+      addSystemMsg('📡 Offer 已发送');
+      sendSignal({ type: 'offer', sdp: pc.localDescription });
+    })
+    .catch(function(e){
+      addSystemMsg('❌ WebRTC 创建 Offer 失败: ' + e.message);
+    });
+}
+
+function handleOffer(data) {
+  addSystemMsg('📡 收到 Offer');
+  if (!pc) {
+    initPC();
+    pc.ondatachannel = function(e){
+      addSystemMsg('📡 收到 DataChannel');
+      dc = e.channel;
+      setupDC(dc);
+    };
+  }
+  pc.setRemoteDescription(new RTCSessionDescription(data.sdp))
+    .then(function(){
+      addSystemMsg('📡 发送 Answer...');
+      return pc.createAnswer();
+    })
+    .then(function(a){ return pc.setLocalDescription(a); })
+    .then(function(){
+      addSystemMsg('📡 Answer 已发送');
+      sendSignal({ type: 'answer', sdp: pc.localDescription });
+    })
+    .catch(function(e){
+      addSystemMsg('❌ 处理 Offer 失败: ' + e.message);
+    });
+}
+
+function handleAnswer(data) {
+  addSystemMsg('📡 收到 Answer');
+  if (pc && !pc.remoteDescription) {
+    pc.setRemoteDescription(new RTCSessionDescription(data.sdp))
+      .then(function(){ addSystemMsg('📡 Answer 已设置'); })
+      .catch(function(e){ addSystemMsg('❌ 设置 Answer 失败: ' + e.message); });
+  }
+}
+
+function handleIce(data) {
+  if (pc) {
+    pc.addIceCandidate(new RTCIceCandidate(data.candidate))
+      .catch(function(e){ addSystemMsg('❌ 添加 ICE 失败: ' + e.message); });
+  }
+}
+
+// =========================================================================
+// DataChannel
+// =========================================================================
+function setupDC(channel) {
+  channel.onopen = function(){
+    p2pStatus(true);
+    addSystemMsg('🟢 直连通道已建立，可以开始聊天');
+    if (myNick) channel.send(JSON.stringify({ type: 'nickname', nickname: myNick }));
+    chatInput.focus();
+  };
+  channel.onclose = function(){
+    p2pStatus(false);
+    addSystemMsg('🔴 直连通道关闭');
+  };
+  channel.onmessage = function(e){
+    try {
+      var d = JSON.parse(e.data);
+      if (d.type === 'message') {
+        addChatMsg(d.text, d.nickname || '对方', false);
+        // Persist peer message
+        sendSignal({ type: 'store_message', message: {
+          id: Date.now().toString(36) + Math.random().toString(36).slice(2,8),
+          sender: d.nickname || '对方',
+          text: d.text,
+          timestamp: Math.floor(Date.now() / 1000)
+        }});
+      } else if (d.type === 'nickname') {
+        peerNick = d.nickname;
+        addSystemMsg('👤 对方昵称: ' + peerNick);
+      }
+    } catch(_) { addChatMsg(e.data, '对方', false); }
+  };
+}
+
+// =========================================================================
+// Chat — ALWAYS enabled, send checks p2pReady
+// =========================================================================
+chatInput.placeholder = '等待 P2P 连接...';
+
+function sendMsg() {
+  var text = chatInput.value.trim();
+  if (!text) return;
+
+  if (!p2pReady || !dc || dc.readyState !== 'open') {
+    addSystemMsg('⚠️ P2P 连接未就绪，无法发送');
+    return;
+  }
+
+  var nick = myNick || '我';
+  dc.send(JSON.stringify({ type: 'message', text: text, nickname: nick }));
+  sendSignal({ type: 'store_message', message: {
+    id: Date.now().toString(36) + Math.random().toString(36).slice(2,8),
+    sender: nick, text: text, timestamp: Math.floor(Date.now() / 1000)
+  }});
+  addChatMsg(text, nick, true);
+  chatInput.value = '';
+  chatInput.focus();
+}
+
+btnSend.addEventListener('click', sendMsg);
+chatInput.addEventListener('keydown', function(e){ if (e.key === 'Enter') sendMsg(); });
+
+// =========================================================================
+// Init
+// =========================================================================
+p2pStatus(false);
+</script>
+</body>
+</html>

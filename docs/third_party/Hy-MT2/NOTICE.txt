@@ -1,0 +1,21 @@
+Hy-MT2 third-party model notice
+
+Model: Tencent Hy-MT2-1.8B, official GGUF Q4_K_M quantization
+Bundled file: Hy-MT2-1.8B-Q4_K_M.gguf
+Copyright (C) 2026 Tencent. All rights reserved.
+
+This model is licensed under the Apache License, Version 2.0.
+The complete upstream license is included in LICENSE.txt in this directory.
+
+Official model source:
+https://modelscope.cn/models/Tencent-Hunyuan/Hy-MT2-1.8B-GGUF
+
+Official license source:
+https://modelscope.cn/api/v1/models/Tencent-Hunyuan/Hy-MT2-1.8B-GGUF/repo?Revision=master&FilePath=LICENSE.txt
+
+Official model SHA256:
+dc5f44fcf1fa496ee7ad725982c0c8c553a4de00259b53af84c4b89fb0c06699
+
+HXY uses this model for local translation. The official GGUF model file is
+redistributed unchanged. This notice and the upstream license apply to the
+third-party model; they do not change the license of HXY or other components.

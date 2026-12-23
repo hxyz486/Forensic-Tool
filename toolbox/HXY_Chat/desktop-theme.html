@@ -1,0 +1,78 @@
+<style>
+html[data-desk-theme] {
+  --font-sans: 'Instrument Sans', 'Segoe UI', 'Microsoft YaHei UI', sans-serif;
+  --radius-sm: 5px;
+  --radius-md: 7px;
+  --radius-lg: 8px;
+  --radius-xl: 9px;
+  --shadow-sm: none;
+  --shadow-md: 0 6px 20px #1b15152a;
+  --shadow-lg: 0 8px 26px #1b15153a;
+  --shadow-glow: none;
+  --header-h: 45px;
+  --tab-h: 36px;
+}
+html[data-desk-theme='light'] {
+  color-scheme: light;
+  --bg-root: #fffdf9;
+  --bg-surface: #f7f4ef;
+  --bg-card: #fff;
+  --bg-elevated: #efeae2;
+  --bg-input: #fffdf9;
+  --border: #e8e3db;
+  --border-light: #dcd5cb;
+  --text-primary: #25231f;
+  --text-secondary: #6a625a;
+  --text-muted: #786b60;
+  --text-inverse: #fffaf3;
+  --accent: #a4472a;
+  --accent-hover: #8c381f;
+  --accent-pressed: #83391f;
+  --accent-muted: #f5e6db;
+  --accent-glow: #a4472a26;
+  --bubble-self: #f5e6db;
+  --bubble-other: #f7f4ef;
+  --bubble-self-border: #ead5c8;
+  --bubble-other-border: #e8e3db;
+  --success: #2e695b;
+  --danger: #9e322e;
+  --warning: #875d18;
+}
+html[data-desk-theme='dark'] {
+  color-scheme: dark;
+  --bg-root: #242320;
+  --bg-surface: #201f1c;
+  --bg-card: #2b2925;
+  --bg-elevated: #36332d;
+  --bg-input: #242320;
+  --border: #3b3832;
+  --border-light: #4d4740;
+  --text-primary: #f1ebe3;
+  --text-secondary: #b9afa4;
+  --text-muted: #ac9b8d;
+  --text-inverse: #281a14;
+  --accent: #efab86;
+  --accent-hover: #f2bb9d;
+  --accent-pressed: #e5a382;
+  --accent-muted: #48352d;
+  --accent-glow: #efab862e;
+  --bubble-self: #48352d;
+  --bubble-other: #2b2925;
+  --bubble-self-border: #634a3d;
+  --bubble-other-border: #3b3832;
+  --success: #94c5b4;
+  --danger: #f1aaa5;
+  --warning: #f1cc8c;
+}
+html[data-desk-theme] body::before, html[data-desk-theme] body::after { display: none; }
+html[data-desk-theme] :is(.chat-header-title, #header h1) { color: var(--text-primary); font-size: 15px; }
+html[data-desk-theme] :is(button, input, textarea) { box-shadow: none; }
+html[data-desk-theme] :is(button, input, textarea):focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+</style>
+<script>
+window.addEventListener('message', event => {
+  const desktop = ['http://tauri.localhost', 'https://tauri.localhost', 'tauri://localhost', 'http://127.0.0.1:1420'];
+  if (event.source !== window.parent || !desktop.includes(event.origin) || event.data?.type !== 'hxy-theme') return;
+  if (event.data.theme === 'dark' || event.data.theme === 'light') document.documentElement.dataset.deskTheme = event.data.theme;
+});
+</script>

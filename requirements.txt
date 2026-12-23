@@ -1,0 +1,16 @@
+fastapi
+uvicorn
+websockets
+pillow
+numpy
+matplotlib
+opencv-python
+zxing-cpp
+rapidocr-onnxruntime
+click
+packaging
+tzdata
+httpx
+python-multipart
+openpyxl
+llama-cpp-python==0.3.16

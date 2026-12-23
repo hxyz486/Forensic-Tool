@@ -1,0 +1,37 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+venv/
+
+# Node
+frontend/node_modules/
+frontend/dist/
+frontend/dist-desktop/
+frontend/*.tsbuildinfo
+frontend/src-tauri/target/
+frontend/src-tauri/gen/
+frontend/.npm-cache/
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Config
+config.json
+
+# Local runtime/generated files
+runtime/
+outputs/
+output/
+tmp/
+plugins/
+kernels/
+.playwright-mcp/
+data/*.db*

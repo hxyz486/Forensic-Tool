@@ -1,0 +1,2024 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>聊天室 — Chat Room</title>
+<style>
+/* ============================================================
+   DESIGN SYSTEM — Dark Theme Tokens
+   ============================================================ */
+:root {
+  /* Background layers */
+  --bg-root:        #0a0e14;
+  --bg-surface:     #101520;
+  --bg-card:        #161c2a;
+  --bg-elevated:    #1c2333;
+  --bg-input:       #141b26;
+  --bg-overlay:     rgba(0, 0, 0, 0.6);
+
+  /* Accent */
+  --accent:         #43d9ad;
+  --accent-hover:   #6ee7c5;
+  --accent-pressed: #2ea87c;
+  --accent-muted:   rgba(67, 217, 173, 0.10);
+  --accent-glow:    rgba(67, 217, 173, 0.25);
+
+  /* Text */
+  --text-primary:   #e2e8f0;
+  --text-secondary: #94a3b8;
+  --text-muted:     #556278;
+  --text-inverse:   #0a0e14;
+
+  /* Semantic */
+  --success:        #43d9ad;
+  --danger:         #f85149;
+  --warning:        #e3b341;
+
+  /* Bubbles */
+  --bubble-self:    #0f2e3d;
+  --bubble-other:   #1a2235;
+  --bubble-self-border: rgba(67, 217, 173, 0.35);
+  --bubble-other-border: rgba(148, 163, 184, 0.12);
+
+  /* Borders */
+  --border:         #1e293b;
+  --border-light:   #273348;
+
+  /* Shadows */
+  --shadow-sm:      0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-md:      0 4px 16px rgba(0, 0, 0, 0.5);
+  --shadow-lg:      0 8px 32px rgba(0, 0, 0, 0.6);
+  --shadow-glow:    0 0 20px rgba(67, 217, 173, 0.12);
+
+  /* Radii */
+  --radius-sm:      6px;
+  --radius-md:      10px;
+  --radius-lg:      16px;
+  --radius-xl:      20px;
+  --radius-full:    9999px;
+
+  /* Spacing scale (4px base) */
+  --space-1:  4px;
+  --space-2:  8px;
+  --space-3:  12px;
+  --space-4:  16px;
+  --space-5:  20px;
+  --space-6:  24px;
+  --space-8:  32px;
+  --space-10: 40px;
+  --space-12: 48px;
+
+  /* Typography */
+  --font-sans: "Microsoft YaHei UI", "PingFang SC", "Hiragino Sans GB", "Noto Sans CJK SC", -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Cascadia Code", "Fira Code", "JetBrains Mono", "Consolas", "Monaco", monospace;
+  --text-xs:   0.75rem;
+  --text-sm:   0.8125rem;
+  --text-base: 0.9375rem;
+  --text-lg:   1.125rem;
+  --text-xl:   1.375rem;
+  --text-2xl:  1.75rem;
+  --leading-relaxed: 1.65;
+  --leading-normal:  1.5;
+
+  /* Transitions */
+  --ease-out:   cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.65, 0, 0.35, 1);
+  --duration-fast: 150ms;
+  --duration-normal: 250ms;
+  --duration-slow: 400ms;
+
+  /* Layout */
+  --header-h: 56px;
+  --input-h:  72px;
+  --tab-h:    44px;
+}
+
+/* ============================================================
+   RESET & BASE
+   ============================================================ */
+*, *::before, *::after {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html, body {
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  color: var(--text-primary);
+  background: var(--bg-root);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* Subtle noise texture overlay */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  opacity: 0.03;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* Radial ambient glow */
+body::after {
+  content: "";
+  position: fixed;
+  top: -30%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 800px;
+  height: 600px;
+  background: radial-gradient(ellipse at center, rgba(67, 217, 173, 0.04) 0%, transparent 70%);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* ============================================================
+   SCROLLBAR
+   ============================================================ */
+::-webkit-scrollbar {
+  width: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--text-muted);
+  border-radius: var(--radius-full);
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-secondary);
+}
+
+/* ============================================================
+   TAB BAR
+   ============================================================ */
+#tab-bar {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-shrink: 0;
+  height: var(--tab-h);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  padding: 0 var(--space-4);
+  gap: var(--space-1);
+  user-select: none;
+}
+
+.tab-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: 0 var(--space-5);
+  height: 100%;
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-sm);
+  font-weight: 500;
+  cursor: pointer;
+  transition: color var(--duration-fast) var(--ease-out),
+              border-color var(--duration-fast) var(--ease-out);
+  outline: none;
+  margin-bottom: -1px;
+}
+
+.tab-btn:hover {
+  color: var(--text-primary);
+}
+
+.tab-btn.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+}
+
+.tab-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: var(--radius-full);
+  background: var(--success);
+  display: none;
+}
+
+.tab-dot.visible {
+  display: block;
+  box-shadow: 0 0 4px rgba(67, 217, 173, 0.5);
+}
+
+/* ============================================================
+   APP SHELL
+   ============================================================ */
+#app {
+  position: relative;
+  z-index: 1;
+  flex: 1;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ============================================================
+   TAB PANELS
+   ============================================================ */
+.tab-panel {
+  display: none;
+  width: 100%;
+  height: 100%;
+}
+
+.tab-panel.active {
+  display: flex;
+}
+
+#panel-config.active {
+  align-items: center;
+  justify-content: center;
+}
+
+#panel-chat.active {
+  align-items: center;
+  justify-content: center;
+}
+
+/* ============================================================
+   CONFIG CARD — 连接配置
+   ============================================================ */
+.config-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-10) var(--space-8);
+  width: 420px;
+  max-width: calc(100vw - var(--space-8));
+  box-shadow: var(--shadow-lg), var(--shadow-glow);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  position: relative;
+  overflow: hidden;
+  animation: fadeSlideUp var(--duration-slow) var(--ease-out);
+}
+
+.config-card::before {
+  content: "";
+  position: absolute;
+  top: 0; left: var(--space-8); right: var(--space-8);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0.5;
+}
+
+.config-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-muted);
+  border: 1px solid rgba(67, 217, 173, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+  color: var(--accent);
+}
+
+.config-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.config-title {
+  text-align: center;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.config-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.config-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  min-height: 2.4em;
+  transition: all var(--duration-fast) var(--ease-out);
+}
+
+.config-status.configured {
+  background: var(--accent-muted);
+  border-color: rgba(67, 217, 173, 0.2);
+  color: var(--accent);
+}
+
+.config-status.error {
+  background: rgba(248, 81, 73, 0.08);
+  border-color: rgba(248, 81, 73, 0.25);
+  color: var(--danger);
+}
+
+.config-status.testing {
+  color: var(--warning);
+}
+
+.config-status-icon {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+}
+
+.config-actions {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.config-actions .btn {
+  flex: 1;
+}
+
+.btn-secondary {
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  border: 1px solid var(--border);
+}
+
+.btn-secondary:hover {
+  background: var(--bg-input);
+  border-color: var(--border-light);
+  color: var(--accent);
+}
+
+.btn-secondary:active {
+  background: var(--bg-surface);
+  transform: scale(0.98);
+}
+
+/* ============================================================
+   NO-CONFIG MESSAGE CARD
+   ============================================================ */
+.no-config-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-8) var(--space-6);
+  width: 380px;
+  max-width: calc(100vw - var(--space-8));
+  box-shadow: var(--shadow-lg);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-5);
+  text-align: center;
+  animation: fadeSlideUp var(--duration-slow) var(--ease-out);
+  position: relative;
+  overflow: hidden;
+}
+
+.no-config-card::before {
+  content: "";
+  position: absolute;
+  top: 0; left: var(--space-8); right: var(--space-8);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, rgba(248, 81, 73, 0.4), transparent);
+  opacity: 0.5;
+}
+
+.no-config-icon {
+  width: 48px;
+  height: 48px;
+  border-radius: var(--radius-lg);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--danger);
+  opacity: 0.7;
+}
+
+.no-config-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.no-config-title {
+  font-size: var(--text-base);
+  font-weight: 500;
+  color: var(--text-primary);
+  line-height: 1.5;
+}
+
+.no-config-text {
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  line-height: var(--leading-relaxed);
+  margin-top: calc(-1 * var(--space-2));
+}
+
+.no-config-text em {
+  font-style: normal;
+  color: var(--accent);
+  font-weight: 500;
+}
+
+/* ============================================================
+   JOIN SCREEN
+   ============================================================ */
+#join-screen {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-8);
+  animation: fadeSlideUp var(--duration-slow) var(--ease-out);
+}
+
+.join-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  padding: var(--space-10) var(--space-8);
+  width: 380px;
+  max-width: calc(100vw - var(--space-8));
+  box-shadow: var(--shadow-lg), var(--shadow-glow);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  position: relative;
+  overflow: hidden;
+}
+
+/* Top accent line on card */
+.join-card::before {
+  content: "";
+  position: absolute;
+  top: 0; left: var(--space-8); right: var(--space-8);
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  opacity: 0.5;
+}
+
+.join-icon {
+  width: 52px;
+  height: 52px;
+  border-radius: var(--radius-lg);
+  background: var(--accent-muted);
+  border: 1px solid rgba(67, 217, 173, 0.2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto;
+  color: var(--accent);
+}
+
+.join-icon svg {
+  width: 26px;
+  height: 26px;
+}
+
+.join-title {
+  text-align: center;
+  font-size: var(--text-xl);
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+  line-height: 1.3;
+}
+
+.join-subtitle {
+  text-align: center;
+  font-size: var(--text-sm);
+  color: var(--text-secondary);
+  margin-top: calc(-1 * var(--space-3));
+}
+
+.join-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.input-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.input-group label {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.input-field {
+  width: 100%;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-out),
+              box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.input-field::placeholder {
+  color: var(--text-muted);
+}
+
+.input-field:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-muted);
+}
+
+/* History dropdown (IP / nickname history) */
+.history-select {
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-family: var(--font-sans);
+  font-size: var(--text-xs);
+  cursor: pointer;
+  outline: none;
+  transition: border-color var(--duration-fast) var(--ease-out),
+              box-shadow var(--duration-fast) var(--ease-out);
+  -webkit-appearance: none;
+  appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2394a3b8' stroke-width='2.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'%3E%3C/polyline%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 8px center;
+  background-size: 12px;
+  padding-right: 28px;
+  margin-top: 0;
+}
+
+.history-select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-muted);
+}
+
+.history-select option {
+  background: var(--bg-card);
+  color: var(--text-primary);
+}
+
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-6);
+  border: none;
+  border-radius: var(--radius-md);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  font-weight: 600;
+  cursor: pointer;
+  transition: all var(--duration-fast) var(--ease-out);
+  outline: none;
+  white-space: nowrap;
+}
+
+.btn:focus-visible {
+  box-shadow: 0 0 0 3px var(--accent-muted);
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: var(--text-inverse);
+  box-shadow: 0 2px 8px rgba(67, 217, 173, 0.25);
+}
+
+.btn-primary:hover {
+  background: var(--accent-hover);
+  box-shadow: 0 4px 16px rgba(67, 217, 173, 0.35);
+  transform: translateY(-1px);
+}
+
+.btn-primary:active {
+  background: var(--accent-pressed);
+  transform: translateY(0);
+  box-shadow: 0 1px 4px rgba(67, 217, 173, 0.2);
+}
+
+.btn-primary:disabled {
+  background: var(--text-muted);
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.join-error {
+  font-size: var(--text-xs);
+  color: var(--danger);
+  min-height: 1.2em;
+  text-align: center;
+  transition: opacity var(--duration-fast);
+}
+
+/* ============================================================
+   CHAT SCREEN
+   ============================================================ */
+#chat-screen {
+  display: none;
+  width: 100%;
+  height: 100%;
+  flex-direction: column;
+  animation: fadeIn var(--duration-normal) var(--ease-out);
+}
+
+#chat-screen.active {
+  display: flex;
+}
+
+/* ---- Header ---- */
+.chat-header {
+  height: var(--header-h);
+  min-height: var(--header-h);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 var(--space-5);
+  background: var(--bg-surface);
+  border-bottom: 1px solid var(--border);
+  user-select: none;
+  flex-shrink: 0;
+}
+
+.chat-header-left {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.chat-header-title {
+  font-size: var(--text-base);
+  font-weight: 600;
+  color: var(--text-primary);
+  letter-spacing: -0.01em;
+}
+
+
+.chat-header-status {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.status-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: var(--radius-full);
+  background: var(--danger);
+  transition: background var(--duration-normal) var(--ease-out);
+  flex-shrink: 0;
+}
+
+.status-dot.connected {
+  background: var(--success);
+  box-shadow: 0 0 6px rgba(67, 217, 173, 0.5);
+  animation: pulse-dot 2s ease-in-out infinite;
+}
+
+.status-dot.disconnected {
+  background: var(--danger);
+  animation: pulse-dot-warn 1.5s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%, 100% { box-shadow: 0 0 6px rgba(67, 217, 173, 0.5); }
+  50%      { box-shadow: 0 0 12px rgba(67, 217, 173, 0.8); }
+}
+
+@keyframes pulse-dot-warn {
+  0%, 100% { box-shadow: 0 0 6px rgba(248, 81, 73, 0.4); }
+  50%      { box-shadow: 0 0 12px rgba(248, 81, 73, 0.7); }
+}
+
+.chat-header-right {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.user-badge {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3);
+  background: var(--bg-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-full);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+}
+
+.user-badge-avatar {
+  width: 20px;
+  height: 20px;
+  border-radius: var(--radius-full);
+  background: var(--accent);
+  color: var(--text-inverse);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+/* ---- Message List ---- */
+.message-list {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--space-4) var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  scroll-behavior: smooth;
+}
+
+.message-list-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-3);
+  color: var(--text-muted);
+  font-size: var(--text-sm);
+  pointer-events: none;
+  user-select: none;
+}
+
+.message-list-empty svg {
+  width: 40px;
+  height: 40px;
+  opacity: 0.3;
+}
+
+/* ---- Message Row ---- */
+.message-row {
+  display: flex;
+  flex-direction: column;
+  animation: msgSlideIn var(--duration-normal) var(--ease-out);
+  padding: var(--space-1) 0;
+}
+
+.message-row.self {
+  align-items: flex-end;
+}
+
+.message-row.other {
+  align-items: flex-start;
+}
+
+.message-row.system {
+  align-items: center;
+}
+
+.message-sender {
+  font-size: var(--text-xs);
+  font-weight: 500;
+  color: var(--text-secondary);
+  padding: 0 var(--space-2);
+  margin-bottom: var(--space-1);
+  letter-spacing: 0.01em;
+}
+
+.message-row.system .message-sender {
+  display: none;
+}
+
+/* ---- Message Bubble ---- */
+.message-bubble {
+  max-width: 72%;
+  padding: var(--space-3) var(--space-4);
+  border-radius: var(--radius-lg);
+  font-size: var(--text-base);
+  line-height: var(--leading-relaxed);
+  word-break: break-word;
+  overflow-wrap: break-word;
+  white-space: pre-wrap;
+  position: relative;
+}
+
+.message-row.self .message-bubble {
+  background: var(--bubble-self);
+  border: 1px solid var(--bubble-self-border);
+  border-bottom-right-radius: var(--radius-sm);
+  color: var(--text-primary);
+}
+
+.message-row.other .message-bubble {
+  background: var(--bubble-other);
+  border: 1px solid var(--bubble-other-border);
+  border-bottom-left-radius: var(--radius-sm);
+  color: var(--text-primary);
+}
+
+.message-row.system .message-bubble {
+  background: var(--accent-muted);
+  border: 1px solid rgba(67, 217, 173, 0.08);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-4);
+  font-size: var(--text-xs);
+  color: var(--text-secondary);
+  max-width: 90%;
+  text-align: center;
+}
+
+/* ---- Message Time ---- */
+.message-time {
+  font-size: 10px;
+  color: var(--text-muted);
+  padding: 0 var(--space-2);
+  margin-top: var(--space-1);
+  font-family: var(--font-mono);
+  letter-spacing: 0.03em;
+}
+
+.message-row.system .message-time {
+  display: none;
+}
+
+/* ---- Input Area ---- */
+.chat-input-area {
+  flex-shrink: 0;
+  padding: var(--space-3) var(--space-4);
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border);
+}
+
+.chat-input-wrapper {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  background: var(--bg-input);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4);
+  transition: border-color var(--duration-fast) var(--ease-out),
+              box-shadow var(--duration-fast) var(--ease-out);
+}
+
+.chat-input-wrapper:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-muted);
+}
+
+.chat-input {
+  flex: 1;
+  background: transparent;
+  border: none;
+  outline: none;
+  resize: none;
+  color: var(--text-primary);
+  font-family: var(--font-sans);
+  font-size: var(--text-base);
+  line-height: var(--leading-normal);
+  padding: var(--space-1) 0;
+  max-height: 120px;
+  min-height: 24px;
+  align-self: center;
+}
+
+.chat-input::placeholder {
+  color: var(--text-muted);
+}
+
+.chat-char-count {
+  font-size: 10px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  align-self: flex-end;
+  padding-bottom: 2px;
+  user-select: none;
+}
+
+.chat-char-count.over {
+  color: var(--danger);
+}
+
+.btn-send {
+  flex-shrink: 0;
+  width: 38px;
+  height: 38px;
+  border-radius: var(--radius-md);
+  background: var(--accent);
+  color: var(--text-inverse);
+  border: none;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: all var(--duration-fast) var(--ease-out);
+}
+
+.btn-send:hover {
+  background: var(--accent-hover);
+  box-shadow: 0 2px 12px rgba(67, 217, 173, 0.3);
+}
+
+.btn-send:active {
+  background: var(--accent-pressed);
+  transform: scale(0.95);
+}
+
+.btn-send:disabled {
+  background: var(--text-muted);
+  cursor: not-allowed;
+  box-shadow: none;
+  transform: none;
+}
+
+.btn-send svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* ============================================================
+   ANIMATIONS
+   ============================================================ */
+@keyframes fadeSlideUp {
+  from {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes fadeIn {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes msgSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+/* ============================================================
+   RECONNECT BANNER
+   ============================================================ */
+.reconnect-banner {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 100;
+  background: rgba(248, 81, 73, 0.12);
+  border-bottom: 1px solid rgba(248, 81, 73, 0.3);
+  color: var(--danger);
+  font-size: var(--text-sm);
+  text-align: center;
+  padding: var(--space-2) var(--space-4);
+  animation: slideDown var(--duration-normal) var(--ease-out);
+  display: none;
+}
+
+.reconnect-banner.visible {
+  display: block;
+}
+
+@keyframes slideDown {
+  from { transform: translateY(-100%); }
+  to   { transform: translateY(0); }
+}
+
+/* ============================================================
+   RESPONSIVE
+   ============================================================ */
+@media (max-width: 480px) {
+  :root {
+    --header-h: 48px;
+    --input-h: 64px;
+    --tab-h: 40px;
+  }
+
+  #tab-bar {
+    padding: 0 var(--space-2);
+  }
+
+  .tab-btn {
+    padding: 0 var(--space-3);
+    font-size: var(--text-xs);
+  }
+
+  .config-card {
+    width: 100%;
+    padding: var(--space-6) var(--space-5);
+    border-radius: var(--radius-lg);
+  }
+
+  .join-card {
+    width: 100%;
+    padding: var(--space-6) var(--space-5);
+    border-radius: var(--radius-lg);
+  }
+
+  .no-config-card {
+    width: calc(100vw - var(--space-4));
+    padding: var(--space-6) var(--space-4);
+    border-radius: var(--radius-lg);
+  }
+
+  .config-actions {
+    flex-direction: column;
+  }
+
+  .message-bubble {
+    max-width: 88%;
+    font-size: var(--text-sm);
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .chat-header {
+    padding: 0 var(--space-3);
+  }
+
+  .chat-header-title {
+    font-size: var(--text-sm);
+  }
+
+  .message-list {
+    padding: var(--space-3);
+  }
+
+  .chat-input-area {
+    padding: var(--space-2) var(--space-3);
+  }
+
+  .chat-input-wrapper {
+    padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  }
+
+  .btn-send {
+    width: 34px;
+    height: 34px;
+  }
+}
+
+@media (min-width: 768px) {
+  .config-card,
+  .join-card,
+  .no-config-card {
+    max-width: 420px;
+  }
+
+  .message-list {
+    padding: var(--space-4) var(--space-8);
+  }
+
+  .chat-header {
+    padding: 0 var(--space-6);
+  }
+
+  .chat-input-area {
+    padding: var(--space-3) var(--space-6);
+  }
+}
+
+@media (min-width: 1024px) {
+  .message-list {
+    padding: var(--space-5) var(--space-12);
+  }
+
+  .message-bubble {
+    max-width: 60%;
+  }
+}
+</style>
+</head>
+<body>
+
+<!-- Reconnect Banner -->
+<div id="reconnect-banner" class="reconnect-banner">连接已断开，正在重连...</div>
+
+<!-- Tab Bar -->
+<nav id="tab-bar">
+  <button class="tab-btn active" data-tab="tab-config">
+    ⚙ 连接配置
+    <span class="tab-dot" id="config-dot"></span>
+  </button>
+  <button class="tab-btn" data-tab="tab-chat">
+    💬 聊天室
+  </button>
+</nav>
+
+<!-- App Root -->
+<div id="app">
+
+  <!-- ======================================== -->
+  <!-- TAB PANEL: 连接配置                       -->
+  <!-- ======================================== -->
+  <div id="panel-config" class="tab-panel active">
+    <div class="config-card">
+      <div class="config-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </div>
+      <div>
+        <h1 class="config-title">连接配置</h1>
+        <a href="https://github.com/hxyz486/Forensic-Tool/tree/v1.0.0" target="_blank" rel="noopener noreferrer" style="color:inherit;font-size:12px">源码 · AGPL-3.0-only</a>
+      </div>
+      <form class="config-form" id="config-form" autocomplete="off">
+        <div class="input-group">
+          <label for="config-ip">服务器地址</label>
+          <input
+            type="text"
+            id="config-ip"
+            class="input-field"
+            placeholder="127.0.0.1"
+            maxlength="255"
+          >
+          <select id="config-ip-history" class="history-select" title="历史记录">
+            <option value="">📋 选择已保存的IP</option>
+          </select>
+        </div>
+        <div class="input-group">
+          <label for="config-port">端口</label>
+          <input
+            type="text"
+            id="config-port"
+            class="input-field"
+            placeholder="8765"
+            maxlength="5"
+          >
+        </div>
+        <div class="config-status" id="config-status">
+          <svg class="config-status-icon" id="config-status-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="display:none;">
+            <polyline points="20 6 9 17 4 12"/>
+          </svg>
+          <span id="config-status-text">未配置</span>
+        </div>
+        <div class="config-actions">
+          <button type="button" class="btn btn-secondary" id="test-btn">
+            测试连接
+          </button>
+          <button type="submit" class="btn btn-primary" id="save-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/>
+              <polyline points="17 21 17 13 7 13 7 21"/>
+              <polyline points="7 3 7 8 15 8"/>
+            </svg>
+            保存并连接
+          </button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- ======================================== -->
+  <!-- TAB PANEL: 聊天室                        -->
+  <!-- ======================================== -->
+  <div id="panel-chat" class="tab-panel">
+
+    <!-- No-config message -->
+    <div id="no-config-msg" class="no-config-card" style="display:none;">
+      <div class="no-config-icon">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="10"/>
+          <line x1="12" y1="8" x2="12" y2="12"/>
+          <line x1="12" y1="16" x2="12.01" y2="16"/>
+        </svg>
+      </div>
+      <div class="no-config-title">尚未配置服务器地址</div>
+      <p class="no-config-text">请先在 <em>连接配置</em> 中设置 WebSocket 服务器地址和端口。</p>
+      <button class="btn btn-primary" id="goto-config-btn">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06A1.65 1.65 0 0 0 4.68 15a1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.68a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+        前往配置
+      </button>
+    </div>
+
+    <!-- JOIN SCREEN -->
+    <div id="join-screen" style="display:none;">
+      <div class="join-card">
+        <div class="join-icon">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+            <line x1="9" y1="10" x2="15" y2="10"/>
+            <line x1="12" y1="7" x2="12" y2="13"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="join-title">加入聊天室</h1>
+        </div>
+        <form class="join-form" id="join-form" autocomplete="off">
+          <div class="input-group">
+            <label for="nickname">昵称</label>
+            <input
+              type="text"
+              id="nickname"
+              class="input-field"
+              placeholder="请输入你的昵称..."
+              maxlength="30"
+              autofocus
+            >
+            <select id="nickname-history" class="history-select" title="历史昵称">
+              <option value="">📋 选择已保存的昵称</option>
+            </select>
+          </div>
+          <button type="submit" class="btn btn-primary" id="join-btn">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/>
+              <circle cx="9" cy="7" r="4"/>
+              <line x1="19" y1="8" x2="19" y2="14"/>
+              <line x1="22" y1="11" x2="16" y2="11"/>
+            </svg>
+            加入聊天
+          </button>
+          <div class="join-error" id="join-error"></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- CHAT SCREEN -->
+    <div id="chat-screen">
+      <!-- Header -->
+      <header class="chat-header">
+        <div class="chat-header-left">
+          <h2 class="chat-header-title">💬 聊天室</h2>
+          <div class="chat-header-status">
+            <span class="status-dot disconnected" id="status-dot"></span>
+            <span id="status-text">未连接</span>
+          </div>
+        </div>
+        <div class="chat-header-right">
+          <a href="https://github.com/hxyz486/Forensic-Tool/tree/v1.0.0" target="_blank" rel="noopener noreferrer" style="color:inherit;font-size:12px">源码 · AGPL-3.0-only</a>
+          <div class="user-badge">
+            <span class="user-badge-avatar" id="user-avatar">?</span>
+            <span id="user-name-badge">--</span>
+          </div>
+        </div>
+      </header>
+
+      <!-- Messages -->
+      <div class="message-list" id="message-list">
+        <div class="message-list-empty" id="message-list-empty">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/>
+          </svg>
+          <span>暂无消息，发送第一条吧</span>
+        </div>
+      </div>
+
+      <!-- Input -->
+      <div class="chat-input-area">
+        <div class="chat-input-wrapper">
+          <textarea
+            id="chat-input"
+            class="chat-input"
+            placeholder="输入消息... (Enter 发送, Shift+Enter 换行)"
+            rows="1"
+            maxlength="2000"
+          ></textarea>
+          <span class="chat-char-count" id="char-count">0/2000</span>
+          <button class="btn-send" id="send-btn" title="发送消息" disabled>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="22" y1="2" x2="11" y2="13"/>
+              <polygon points="22 2 15 22 11 13 2 9 22 2"/>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </div><!-- /#chat-screen -->
+
+  </div><!-- /#panel-chat -->
+
+</div><!-- /#app -->
+
+<script>
+/* ============================================================
+   CHAT CLIENT — Vanilla JS
+   ============================================================ */
+(function () {
+  'use strict';
+
+  /* --- Constants -------------------------------------------------------- */
+  var MAX_MSG_LEN = 2000;
+  var MAX_RECONNECT_ATTEMPTS = 3;
+  var RECONNECT_DELAY_MS = 2000;
+
+  /* --- localStorage keys ------------------------------------------------- */
+  var LS_KEY_IP   = 'chat_server_ip';
+  var LS_KEY_PORT = 'chat_server_port';
+  var LS_KEY_IP_HISTORY = 'chat_ip_history';
+  var LS_KEY_NICKNAMES  = 'chat_nicknames';
+  var MAX_HISTORY = 10;
+
+  /* --- DOM Refs --------------------------------------------------------- */
+  var $ = function (sel) { return document.querySelector(sel); };
+
+  // Tab bar
+  var tabBtns       = document.querySelectorAll('.tab-btn');
+  var panelConfig   = $('#panel-config');
+  var panelChat     = $('#panel-chat');
+  var configDot     = $('#config-dot');
+
+  // Config
+  var configForm    = $('#config-form');
+  var configIp      = $('#config-ip');
+  var configPort    = $('#config-port');
+  var configIpHistory = $('#config-ip-history');
+  var configStatus  = $('#config-status');
+  var configStatusIcon = $('#config-status-icon');
+  var configStatusText = $('#config-status-text');
+  var testBtn       = $('#test-btn');
+
+  // No-config message
+  var noConfigMsg   = $('#no-config-msg');
+  var gotoConfigBtn = $('#goto-config-btn');
+
+  // Join
+  var joinScreen    = $('#join-screen');
+  var chatScreen    = $('#chat-screen');
+  var joinForm      = $('#join-form');
+  var nicknameInput = $('#nickname');
+  var nicknameHistory = $('#nickname-history');
+  var joinBtn       = $('#join-btn');
+  var joinError     = $('#join-error');
+
+  // Chat
+  var statusDot     = $('#status-dot');
+  var statusText    = $('#status-text');
+  var messageList   = $('#message-list');
+  var messageEmpty  = $('#message-list-empty');
+  var chatInput     = $('#chat-input');
+  var charCount     = $('#char-count');
+  var sendBtn       = $('#send-btn');
+  var userAvatar    = $('#user-avatar');
+  var userNameBadge = $('#user-name-badge');
+  var reconnectBanner = $('#reconnect-banner');
+
+  /* --- State ------------------------------------------------------------ */
+  var username       = '';
+  var ws             = null;
+  var reconnectCount = 0;
+  var reconnectTimer = null;
+  var testWs         = null; // temporary WebSocket for connection test
+
+  /* ======================================================================
+     CONFIGURATION MANAGEMENT
+     ====================================================================== */
+
+  /** Build the WebSocket URL from saved config */
+  function getWsUrl() {
+    var ip   = localStorage.getItem(LS_KEY_IP)   || '127.0.0.1';
+    var port = localStorage.getItem(LS_KEY_PORT) || '8765';
+    return 'ws://' + ip + ':' + port + '/ws';
+  }
+
+  /** Check whether a configuration has been saved */
+  function isConfigured() {
+    return localStorage.getItem(LS_KEY_IP) !== null &&
+           localStorage.getItem(LS_KEY_PORT) !== null;
+  }
+
+  /** Load saved config into the input fields */
+  function loadConfigIntoForm() {
+    configIp.value   = localStorage.getItem(LS_KEY_IP)   || '127.0.0.1';
+    configPort.value = localStorage.getItem(LS_KEY_PORT) || '8765';
+  }
+
+  /** Update the config status indicator */
+  function updateConfigStatus() {
+    if (isConfigured()) {
+      configStatus.className = 'config-status configured';
+      configStatusIcon.style.display = 'block';
+      configStatusIcon.setAttribute('stroke', 'currentColor');
+      configStatusIcon.innerHTML = '<polyline points="20 6 9 17 4 12"/>';
+      configStatusText.textContent = '已配置 — WS 地址: ' + getWsUrl();
+      configDot.classList.add('visible');
+    } else {
+      configStatus.className = 'config-status';
+      configStatusIcon.style.display = 'none';
+      configStatusText.textContent = '未配置';
+      configDot.classList.remove('visible');
+    }
+  }
+
+  /** Reset test status to normal display */
+  function resetTestStatus() {
+    updateConfigStatus();
+  }
+
+  /* ======================================================================
+     HISTORY HELPERS
+     ====================================================================== */
+
+  /** Read history array from localStorage */
+  function getHistoryArray(key) {
+    try {
+      var data = JSON.parse(localStorage.getItem(key));
+      return Array.isArray(data) ? data : [];
+    } catch (e) {
+      return [];
+    }
+  }
+
+  /** Add a value to history array (dedupe, newest first, max cap) */
+  function addToHistory(key, value, max) {
+    if (!max) max = MAX_HISTORY;
+    var arr = getHistoryArray(key);
+    arr = arr.filter(function (v) { return v !== value; });
+    arr.unshift(value);
+    arr = arr.slice(0, max);
+    localStorage.setItem(key, JSON.stringify(arr));
+  }
+
+  /** Populate a <select> dropdown with history entries */
+  function populateHistoryDropdown(selectEl, key, emptyText) {
+    var arr = getHistoryArray(key);
+    selectEl.innerHTML = '';
+    if (arr.length === 0) {
+      var opt = document.createElement('option');
+      opt.value = '';
+      opt.textContent = emptyText || '暂无记录';
+      selectEl.appendChild(opt);
+      return;
+    }
+    var placeholder = document.createElement('option');
+    placeholder.value = '';
+    placeholder.textContent = emptyText || '选择记录';
+    selectEl.appendChild(placeholder);
+    arr.forEach(function (val) {
+      var opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = val;
+      selectEl.appendChild(opt);
+    });
+  }
+
+  /* ======================================================================
+     TAB SWITCHING
+     ====================================================================== */
+
+  /** Switch to a specific tab */
+  function switchTab(tabId) {
+    // Update tab button states
+    tabBtns.forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+    });
+
+    // Update panel visibility
+    panelConfig.classList.toggle('active', tabId === 'tab-config');
+    panelChat.classList.toggle('active', tabId === 'tab-chat');
+
+    // If switching to config tab, load current values
+    if (tabId === 'tab-config') {
+      loadConfigIntoForm();
+      resetTestStatus();
+    }
+
+    // If switching to chat tab, check whether config exists
+    if (tabId === 'tab-chat') {
+      showChatPanelContent();
+    }
+  }
+
+  /** Determine what to show in the chat panel based on config state */
+  function showChatPanelContent() {
+    if (!isConfigured()) {
+      // Not configured: show the "please configure" message
+      noConfigMsg.style.display = 'flex';
+      joinScreen.style.display  = 'none';
+      // Don't touch chatScreen - it stays hidden
+    } else {
+      // Configured: hide no-config message
+      noConfigMsg.style.display = 'none';
+      // If user hasn't joined yet, show join screen
+      if (!chatScreen.classList.contains('active')) {
+        joinScreen.style.display = 'flex';
+        joinScreen.style.flexDirection = 'column';
+        joinScreen.style.alignItems = 'center';
+      }
+    }
+  }
+
+  /** Handle tab button clicks */
+  tabBtns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      var tabId = btn.getAttribute('data-tab');
+      switchTab(tabId);
+    });
+  });
+
+  /* ======================================================================
+     CONFIG FORM HANDLER
+     ====================================================================== */
+
+  /** Save configuration to localStorage */
+  configForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+
+    var ip   = configIp.value.trim()   || '127.0.0.1';
+    var port = configPort.value.trim() || '8765';
+
+    // Basic validation
+    if (!/^\d{1,5}$/.test(port) || parseInt(port, 10) < 1 || parseInt(port, 10) > 65535) {
+      configStatus.className = 'config-status error';
+      configStatusIcon.style.display = 'block';
+      configStatusIcon.innerHTML = '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>';
+      configStatusText.textContent = '端口号无效（1-65535）';
+      return;
+    }
+
+    localStorage.setItem(LS_KEY_IP, ip);
+    localStorage.setItem(LS_KEY_PORT, port);
+    addToHistory(LS_KEY_IP_HISTORY, ip);
+    populateHistoryDropdown(configIpHistory, LS_KEY_IP_HISTORY, '📋 选择已保存的IP');
+    updateConfigStatus();
+
+    // Switch to chat tab after saving
+    switchTab('tab-chat');
+  });
+
+  /** Test connection button */
+  testBtn.addEventListener('click', function () {
+    var ip   = configIp.value.trim()   || '127.0.0.1';
+    var port = configPort.value.trim() || '8765';
+    var testUrl = 'ws://' + ip + ':' + port + '/ws';
+
+    // Clean up previous test
+    if (testWs) {
+      testWs.onopen = null;
+      testWs.onclose = null;
+      testWs.onerror = null;
+      try { testWs.close(); } catch (ignore) {}
+      testWs = null;
+    }
+
+    configStatus.className = 'config-status testing';
+    configStatusIcon.style.display = 'block';
+    configStatusIcon.innerHTML = '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>';
+    configStatusText.textContent = '正在测试连接...';
+
+    var testTimeout = setTimeout(function () {
+      if (testWs) {
+        try { testWs.close(); } catch (ignore) {}
+        testWs = null;
+      }
+      configStatus.className = 'config-status error';
+      configStatusIcon.innerHTML = '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>';
+      configStatusText.textContent = '连接超时 — 请检查地址和端口';
+    }, 5000);
+
+    try {
+      testWs = new WebSocket(testUrl);
+    } catch (e) {
+      clearTimeout(testTimeout);
+      configStatus.className = 'config-status error';
+      configStatusIcon.innerHTML = '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>';
+      configStatusText.textContent = '无法创建连接 — ' + e.message;
+      return;
+    }
+
+    testWs.onopen = function () {
+      clearTimeout(testTimeout);
+      configStatus.className = 'config-status configured';
+      configStatusIcon.innerHTML = '<polyline points="20 6 9 17 4 12"/>';
+      configStatusText.textContent = '连接成功 ✓';
+      try { testWs.close(); } catch (ignore) {}
+      testWs = null;
+    };
+
+    testWs.onerror = function () {
+      clearTimeout(testTimeout);
+      configStatus.className = 'config-status error';
+      configStatusIcon.innerHTML = '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>';
+      configStatusText.textContent = '连接失败 — 服务器不可达';
+      testWs = null;
+    };
+
+    testWs.onclose = function () {
+      clearTimeout(testTimeout);
+      if (testWs && configStatus.classList.contains('testing')) {
+        configStatus.className = 'config-status error';
+        configStatusIcon.innerHTML = '<circle cx="12" cy="12" r="10"/><line x1="15" y1="9" x2="9" y2="15"/><line x1="9" y1="9" x2="15" y2="15"/>';
+        configStatusText.textContent = '连接被拒绝';
+      }
+      testWs = null;
+    };
+  });
+
+  /** "Go to config" button in the no-config message */
+  gotoConfigBtn.addEventListener('click', function () {
+    switchTab('tab-config');
+  });
+
+  /** IP history dropdown — auto-fill IP field on selection */
+  configIpHistory.addEventListener('change', function () {
+    if (this.value) {
+      configIp.value = this.value;
+      this.selectedIndex = 0; // reset to placeholder
+    }
+  });
+
+  /** Nickname history dropdown — auto-fill nickname field on selection */
+  nicknameHistory.addEventListener('change', function () {
+    if (this.value) {
+      nicknameInput.value = this.value;
+      this.selectedIndex = 0; // reset to placeholder
+    }
+  });
+
+  /* ======================================================================
+     HELPERS
+     ====================================================================== */
+
+  /** Format Unix timestamp to HH:MM:SS (local time) */
+  function formatTime(ts) {
+    var d = new Date(ts * 1000);
+    return [
+      String(d.getHours()).padStart(2, '0'),
+      String(d.getMinutes()).padStart(2, '0'),
+      String(d.getSeconds()).padStart(2, '0'),
+    ].join(':');
+  }
+
+  /** Escape HTML entities to prevent XSS */
+  function escapeHtml(str) {
+    var div = document.createElement('div');
+    div.appendChild(document.createTextNode(str));
+    return div.innerHTML;
+  }
+
+  /** Auto-expand textarea height */
+  function autoResizeTextarea() {
+    chatInput.style.height = 'auto';
+    chatInput.style.height = Math.min(chatInput.scrollHeight, 120) + 'px';
+  }
+
+  /** Update character count display */
+  function updateCharCount() {
+    var len = chatInput.value.length;
+    charCount.textContent = len + '/' + MAX_MSG_LEN;
+    charCount.classList.toggle('over', len > MAX_MSG_LEN);
+    sendBtn.disabled = len === 0 || len > MAX_MSG_LEN;
+  }
+
+  /** Scroll message list to bottom */
+  function scrollToBottom(smooth) {
+    if (smooth === undefined) smooth = true;
+    messageList.scrollTo({
+      top: messageList.scrollHeight,
+      behavior: smooth ? 'smooth' : 'instant',
+    });
+  }
+
+  /** Check if scrolled near bottom (within 80px) */
+  function isNearBottom() {
+    return messageList.scrollHeight - messageList.scrollTop - messageList.clientHeight < 80;
+  }
+
+  /** Set connection status UI */
+  function setStatus(connected) {
+    statusDot.classList.toggle('connected', connected);
+    statusDot.classList.toggle('disconnected', !connected);
+    statusText.textContent = connected ? '已连接' : '未连接';
+  }
+
+  /** Show/hide reconnect banner */
+  function showReconnectBanner(show) {
+    reconnectBanner.classList.toggle('visible', show);
+  }
+
+  /* ======================================================================
+     RENDER MESSAGES
+     ====================================================================== */
+
+  /** Create a message DOM element */
+  function createMessageElement(msg) {
+    var isSystem  = msg.type === 'system';
+    var isSelf    = !isSystem && msg.username === username;
+    var sideClass = isSystem ? 'system' : (isSelf ? 'self' : 'other');
+
+    var row = document.createElement('div');
+    row.className = 'message-row ' + sideClass;
+
+    // Sender label (not for system messages)
+    if (!isSystem) {
+      var sender = document.createElement('div');
+      sender.className = 'message-sender';
+      sender.textContent = msg.username;
+      row.appendChild(sender);
+    }
+
+    // Bubble
+    var bubble = document.createElement('div');
+    bubble.className = 'message-bubble';
+    bubble.textContent = msg.text;
+    row.appendChild(bubble);
+
+    // Timestamp (not for system)
+    if (!isSystem) {
+      var time = document.createElement('div');
+      time.className = 'message-time';
+      time.textContent = formatTime(msg.timestamp);
+      row.appendChild(time);
+    }
+
+    return row;
+  }
+
+  /** Render history messages into the list */
+  function renderHistory(messages) {
+    // Clear existing messages (keep empty state)
+    messageList.querySelectorAll('.message-row').forEach(function (el) { el.remove(); });
+    updateEmptyState();
+
+    messages.forEach(function (msg) {
+      appendMessage(msg, false);
+    });
+    scrollToBottom(false);
+  }
+
+  /** Append a single message to the list */
+  function appendMessage(msg, shouldScroll) {
+    if (shouldScroll === undefined) shouldScroll = true;
+    var wasNearBottom = isNearBottom();
+    var el = createMessageElement(msg);
+    messageList.appendChild(el);
+    updateEmptyState();
+
+    if (shouldScroll && wasNearBottom) {
+      scrollToBottom(true);
+    }
+  }
+
+  /** Show/hide empty state */
+  function updateEmptyState() {
+    var hasMessages = messageList.querySelectorAll('.message-row').length > 0;
+    messageEmpty.style.display = hasMessages ? 'none' : 'flex';
+  }
+
+  /* ======================================================================
+     WEBSOCKET
+     ====================================================================== */
+
+  function connectWebSocket() {
+    if (ws && (ws.readyState === WebSocket.OPEN || ws.readyState === WebSocket.CONNECTING)) {
+      return;
+    }
+
+    setStatus(false);
+    statusText.textContent = '连接中...';
+
+    var wsUrl = getWsUrl();
+
+    try {
+      ws = new WebSocket(wsUrl);
+    } catch (e) {
+      handleDisconnect();
+      return;
+    }
+
+    ws.onopen = function () {
+      reconnectCount = 0;
+      showReconnectBanner(false);
+      setStatus(true);
+
+      // Send join message
+      ws.send(JSON.stringify({ type: 'join', username: username }));
+
+      // Focus input
+      setTimeout(function () { chatInput.focus(); }, 100);
+    };
+
+    ws.onmessage = function (event) {
+      try {
+        var data = JSON.parse(event.data);
+
+        if (data.type === 'history') {
+          // Server sends history after join
+          renderHistory(data.messages || []);
+        } else if (data.type === 'message' || data.type === 'system') {
+          // Individual message broadcast
+          appendMessage(data);
+        }
+      } catch (e) {
+        // Silently ignore malformed messages
+      }
+    };
+
+    ws.onclose = function () {
+      setStatus(false);
+      handleDisconnect();
+    };
+
+    ws.onerror = function () {
+      // onclose will fire after onerror
+    };
+  }
+
+  function handleDisconnect() {
+    statusText.textContent = '连接断开';
+    showReconnectBanner(true);
+
+    if (reconnectCount < MAX_RECONNECT_ATTEMPTS) {
+      reconnectCount++;
+      statusText.textContent = '重连中 (' + reconnectCount + '/' + MAX_RECONNECT_ATTEMPTS + ')';
+      reconnectBanner.textContent = '连接已断开，正在重连... (' + reconnectCount + '/' + MAX_RECONNECT_ATTEMPTS + ')';
+
+      reconnectTimer = setTimeout(function () {
+        connectWebSocket();
+      }, RECONNECT_DELAY_MS);
+    } else {
+      statusText.textContent = '重连失败';
+      reconnectBanner.textContent = '无法连接到服务器，请刷新页面重试。';
+      setStatus(false);
+    }
+  }
+
+  function disconnect() {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = null;
+    }
+    reconnectCount = MAX_RECONNECT_ATTEMPTS; // prevent auto-reconnect
+    if (ws) {
+      ws.onclose = null; // prevent re-triggering handleDisconnect
+      ws.close();
+      ws = null;
+    }
+    // Clean up test WebSocket
+    if (testWs) {
+      testWs.onopen = null;
+      testWs.onclose = null;
+      testWs.onerror = null;
+      try { testWs.close(); } catch (ignore) {}
+      testWs = null;
+    }
+    setStatus(false);
+    showReconnectBanner(false);
+    statusText.textContent = '未连接';
+  }
+
+  /* ======================================================================
+     EVENT HANDLERS
+     ====================================================================== */
+
+  /** Join form submit */
+  joinForm.addEventListener('submit', function (e) {
+    e.preventDefault();
+
+    var rawName = nicknameInput.value.trim();
+    if (!rawName) {
+      joinError.textContent = '请输入昵称';
+      return;
+    }
+    if (rawName.length > 30) {
+      joinError.textContent = '昵称最长 30 个字符';
+      return;
+    }
+
+    joinError.textContent = '';
+    username = rawName;
+    addToHistory(LS_KEY_NICKNAMES, rawName);
+    populateHistoryDropdown(nicknameHistory, LS_KEY_NICKNAMES, '📋 选择已保存的昵称');
+
+    // Update UI badges
+    userAvatar.textContent = username.charAt(0).toUpperCase();
+    userNameBadge.textContent = username;
+
+    // Switch screens
+    joinScreen.style.display = 'none';
+    chatScreen.classList.add('active');
+
+    // Clear message list
+    messageList.querySelectorAll('.message-row').forEach(function (el) { el.remove(); });
+    updateEmptyState();
+
+    // Connect
+    connectWebSocket();
+  });
+
+  /** Send message */
+  function sendMessage() {
+    if (!ws || ws.readyState !== WebSocket.OPEN) return;
+
+    var text = chatInput.value.trim();
+    if (!text) return;
+    if (text.length > MAX_MSG_LEN) return;
+
+    ws.send(JSON.stringify({ type: 'message', text: text }));
+
+    chatInput.value = '';
+    autoResizeTextarea();
+    updateCharCount();
+    chatInput.focus();
+  }
+
+  sendBtn.addEventListener('click', sendMessage);
+
+  /** Keyboard handling */
+  chatInput.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault();
+      sendMessage();
+    }
+  });
+
+  /** Input changes */
+  chatInput.addEventListener('input', function () {
+    autoResizeTextarea();
+    updateCharCount();
+  });
+
+  /** Focus input when clicking message list area (empty space) */
+  messageList.addEventListener('click', function (e) {
+    if (e.target === messageList) {
+      chatInput.focus();
+    }
+  });
+
+  /** Handle page unload */
+  window.addEventListener('beforeunload', function () {
+    disconnect();
+  });
+
+  /* ======================================================================
+     INIT
+     ====================================================================== */
+
+  // Load saved config into form fields
+  loadConfigIntoForm();
+  updateConfigStatus();
+
+  // Populate history dropdowns
+  populateHistoryDropdown(configIpHistory, LS_KEY_IP_HISTORY, '📋 选择已保存的IP');
+  populateHistoryDropdown(nicknameHistory, LS_KEY_NICKNAMES, '📋 选择已保存的昵称');
+
+  // Determine initial tab based on whether config exists
+  if (isConfigured()) {
+    // Config exists: start on chat tab, show join screen
+    switchTab('tab-chat');
+    joinScreen.style.display = 'flex';
+    joinScreen.style.flexDirection = 'column';
+    joinScreen.style.alignItems = 'center';
+    noConfigMsg.style.display = 'none';
+  } else {
+    // No config: start on config tab
+    switchTab('tab-config');
+    noConfigMsg.style.display = 'none';
+    joinScreen.style.display = 'none';
+  }
+
+  // Ensure chat screen is hidden initially
+  chatScreen.classList.remove('active');
+  updateEmptyState();
+  setStatus(false);
+  chatInput.value = '';
+  updateCharCount();
+  sendBtn.disabled = true;
+
+})();
+</script>
+
+</body>
+</html>

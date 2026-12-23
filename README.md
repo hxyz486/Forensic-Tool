@@ -1,49 +1,55 @@
-# Forensic-Tool
+# HXY 工具箱 v1.0.0
 
-取证工具（实验品）。
+Windows x64 桌面工具箱，使用 Rust、Tauri、React 和 Python。安装后可直接使用全部 19 个工具，无需激活。2026 年 12 月 23 日发布的开源版沿用 v1.0.0 标签，替换了 6 月 16 日的同名版本。
 
-## 最新版本
+[下载安装包](https://github.com/hxyz486/Forensic-Tool/releases/download/v1.0.0/HXY-Tool-v1.0.0-win64-setup.exe) · [发布说明与签名](https://github.com/hxyz486/Forensic-Tool/releases/tag/v1.0.0) · [对应源码 ZIP](https://github.com/hxyz486/Forensic-Tool/releases/download/v1.0.0/HXY-Tool-v1.0.0-source.zip) · [使用说明与图集](https://hxyz486.github.io/posts/hxy-tool.html) · [下载全部截图](https://github.com/hxyz486/Forensic-Tool/releases/download/v1.0.0/HXY-Tool-v1.0.0-screenshots.zip)
 
-**v3.0.2（2026-12-13）** · [下载 Windows x64 安装包](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.2/HXY-Tool-v3.0.2-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.2) · [博客更新说明](https://hxyz486.github.io/posts/hxy-tool-v3.0.2.html)
+![工具目录](docs/images/v1.0.0/overview.webp)
 
-「全流程拼图」默认打开「智能拼图」，原来的「超级拼接」改名为「拼接」。安装包约 1.41 GB，内含 Hy-MT2 1.8B 离线翻译模型，同机的有效授权可继续使用。
+## 安装和使用
 
-安装包 SHA-256 为 `9e793a0d7c1cc6888581f51f4596270864c258faaafb7fee3b651eb2b2ca9af4`。
+安装包约 1.41 GB，内含 Python 运行时、OCR 组件和 Hy-MT2 1.8B 离线翻译模型。AIM 镜像挂载需要另行安装 Arsenal Image Mounter。若安装程序提示已安装更高版本，可先退出并卸载旧程序，保留个人工作区后安装本版。
 
-[下载全部 24 张截图](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.2/HXY-Tool-v3.0.2-screenshots.zip)
+安装包 SHA-256 为 `22127662f33c3b49910d6d65106706922c5240ad4d3e49ee751b8724317857d4`。发行清单签名公钥指纹为 `0C8FA55396F256282194542D7656D4CB3357D9B7`。
 
-[![HXY 工具箱智能拼图](https://hxyz486.github.io/assets/posts/hxy-tool-v3.0.2/jigsaw.webp)](https://hxyz486.github.io/posts/hxy-tool-v3.0.2.html)
+- 文字与数据工具支持时间戳转换、SQL 导出、离线定位、翻译、零宽字符处理和词表检索。
+- 图像工具支持智能拼图、拼接、OCR 与条码、EXIF、尺寸修复、双图组合、GIF 拆帧和 LSB 查看。
+- 文件与服务工具包括全局搜索、镜像挂载、做题笔记、局域网群聊、单聊和 MCP 服务。做题笔记以纯文本编辑，新文件默认为 TXT。
+- 本版移除了 SSH 及其历史记录功能。点击「关于」可查看版本、许可证与对应源码。
 
-## 历史版本
+![智能拼图](docs/images/v1.0.0/jigsaw.webp)
 
-**v3.0.1（2026-12-11）** · [下载 Windows x64 安装包](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.1/HXY-Tool-v3.0.1-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.1) · [博客图集](https://hxyz486.github.io/posts/hxy-tool-v3.0.1.html)
+## 从源码构建
 
-工具页统一浅色与深色配色，做题笔记使用纯文本编辑，SSH 终端更新显示面板，智能拼图可从文件夹自动还原矩形碎块。安装包内含 Hy-MT2 1.8B 离线翻译模型，同机的有效授权可继续使用。
+使用 Windows x64、Python 3.11 x64、Node.js 和 npm、Rust MSVC 工具链、Visual Studio C++ 构建工具及 WebView2。以下命令在项目根目录用 PowerShell 运行。
 
-安装包 SHA-256 为 `3760f438dcb43e1d7ab43643e3d676d2c7fa413bb1831fffa78630dbd7a60819`。
+```powershell
+python -m venv venv
+.\venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+python -B -m unittest discover -s backend/tests
+cd frontend
+npm ci
+npm run desktop:build
+cd ..
+.\start_hxy_rust.bat
+```
 
-[下载全部 23 张截图](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.1/HXY-Tool-v3.0.1-screenshots.zip)
+完整功能及发行打包所需的第三方二进制、模型、壁纸和图片随本版安装包提供。安装本版后将下方路径改为实际安装位置，复制资源到源码目录。也可用 7-Zip 将安装包中的 engine 目录解压后指定其路径。依赖的实测版本见 engine/THIRD_PARTY_NOTICES/Python-packages.txt。
 
-[![HXY 工具箱做题笔记](https://hxyz486.github.io/assets/posts/hxy-tool-v3.0.1/notebook.webp)](https://hxyz486.github.io/posts/hxy-tool-v3.0.1.html)
+```powershell
+$engineDir = 'E:\download\HXY 工具箱\engine'
+foreach ($item in @('HXY', '壁纸纪念册', 'toolbox\everything', 'toolbox\exiftool', 'toolbox\ocr_barcode', 'toolbox\translate')) {
+    $targetDir = Split-Path (Join-Path $PWD $item) -Parent
+    Copy-Item -LiteralPath (Join-Path $engineDir $item) -Destination $targetDir -Recurse -Force
+}
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/package_release.ps1
+```
 
-**v3.0.0（2026-12-10）** · [下载 Windows x64 安装程序](https://github.com/hxyz486/Forensic-Tool/releases/download/v3.0.0/HXY-Tool-v3.0.0-win64-setup.exe) · [发布说明与校验文件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v3.0.0)
+安装程序和校验清单位于 `runtime/package-v1.0.0-*/artifacts`。使用发行签名脚本时需额外安装 PGPy。常规构建直接生成 SHA-256 清单。
 
-桌面版迁移到 Tauri 2，重新设计了工具目录和工具页面。安装包内含 Python 运行时、OCR 组件和 Hy-MT2 1.8B 离线翻译模型。首次启动会检查 HXY 激活状态，同机的有效授权可继续使用。
+## 许可证
 
-安装程序 SHA-256 为 `a328784d6317fcc381354f30284edbff4552cdc27601a33936ed6a086b1a19bd`。
+Copyright © 2026 hxyz486。HXY 自有代码依据 [GNU AGPL 第 3 版](LICENSE)（`AGPL-3.0-only`）发布，按原样提供，无任何担保。第三方模型、软件、数据和素材各自沿用原许可，详见 [第三方声明](THIRD_PARTY.md)。
 
-
-
-**v2.0.0-20261112（2026-11-12）**：[下载完整 Windows 包](https://github.com/hxyz486/Forensic-Tool/releases/download/v2.0.0-20261112/HXY-Tool-2.0.0-20261112-win64.zip) · [发布说明与签名附件](https://github.com/hxyz486/Forensic-Tool/releases/tag/v2.0.0-20261112)
-
-完整内置 Hy-MT2 1.8B Q4_K_M 翻译模型及运行组件。请完整解压，进入 `tool` 目录运行 `HXY-Tool.exe`。模型位于 `plugins/toolbox/translate/models/`，无需另行下载。
-
-本次调整翻译子进程的 Windows 运行库与标准流初始化，显示模型路径；移除 SQL 文档转换，并保留 SSH 及 plist 翻译改进。另一台电脑报告的原生加载故障尚未在该电脑复测，验证范围详见发布说明。
-
-ZIP SHA256：`aebec1f59852f0eccaa82e0f7bebd70902b4a0a041924c0007db5e1c4436a918`
-
-附件提供 SHA256 清单、PGP 分离签名及公钥；公钥指纹：`0C8FA55396F256282194542D7656D4CB3357D9B7`。包内附模型许可证。
-
-激活码可联系 QQ：3453614267。
-
-[全部版本](https://github.com/hxyz486/Forensic-Tool/releases)
+[历史发布记录](https://github.com/hxyz486/Forensic-Tool/releases)
