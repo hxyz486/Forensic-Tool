@@ -9,7 +9,6 @@ from gaps.crossover import Crossover
 from gaps.fitness import local_search_improve
 from gaps.image_analysis import ImageAnalysis
 from gaps.individual import Individual
-from gaps.plot import Plot
 from gaps.progress_bar import print_progress
 from gaps.selection import roulette_selection, tournament_selection, rank_selection
 
@@ -30,6 +29,7 @@ class GeneticAlgorithm(object):
             Individual(pieces, rows, columns) for _ in range(population_size)
         ]
         self._pieces = pieces
+        self._rows, self._columns = rows, columns
 
     def _compute_population_diversity(self):
         """Measure population diversity by counting unique fitness values."""
@@ -43,6 +43,7 @@ class GeneticAlgorithm(object):
         print("=== Mutation:    {}\n".format(self._mutation_rate))
 
         if verbose:
+            from gaps.plot import Plot
             plot = Plot(self._image)
 
         ImageAnalysis.analyze_image(self._pieces)
@@ -96,12 +97,9 @@ class GeneticAlgorithm(object):
             if diversity < 0.15 and stagnation_restart_counter < 3:
                 stagnation_restart_counter += 1
                 print("\n=== Low diversity ({:.2f}), injecting random individuals".format(diversity))
-                pieces, rows, columns = utils.flatten_image(
-                    self._image, self._piece_size, indexed=True
-                )
                 n_random = max(2, len(self._population) // 5)
                 for i in range(n_random):
-                    new_ind = Individual(pieces, rows, columns, shuffle=True)
+                    new_ind = Individual(self._pieces, self._rows, self._columns, shuffle=True)
                     self._population[i] = new_ind
 
             fittest = self._best_individual()

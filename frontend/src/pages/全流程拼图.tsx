@@ -1,6 +1,6 @@
 import { API_BASE, waitForNativeApi } from '../localApi'
 import { WorkspaceHeader } from '../WorkspaceHeader'
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 
 
 
@@ -86,6 +86,7 @@ export default function JigsawPuzzle({ onBack }: Props) {
   const [gLog, setGLog] = useState('')
   const [gCommand, setGCommand] = useState('')
   const [gPreview, setGPreview] = useState('')
+  const gPreviewUrl = useMemo(() => previewUrl(gPreview), [gPreview])
   const [gRunning, setGRunning] = useState(false)
   const [gTask, setGTask] = useState<'create' | 'solve' | ''>('')
   const [gActiveTaskId, setGActiveTaskId] = useState('')
@@ -112,7 +113,7 @@ export default function JigsawPuzzle({ onBack }: Props) {
     const folder = folderOverride || mFolder
     if (!folder) return
     try {
-      const res = await fetch(`${API_BASE}/api/images/list?folder=${encodeURIComponent(folder)}`)
+      const res = await fetch(`${API_BASE}/api/images/list?limit=100&folder=${encodeURIComponent(folder)}`)
       const data = await res.json()
       if (!res.ok) throw new Error(parseJsonError(data))
       setMFiles(data)
@@ -352,7 +353,7 @@ export default function JigsawPuzzle({ onBack }: Props) {
         <div className="jcard"><h3>参数设置</h3><div className="param-row"><div><label>碎片边长</label><input className="jinp" value={gSize} onChange={e => setGSize(e.target.value)} /></div><div><label>进化代数</label><input className="jinp" value={gGen} onChange={e => setGGen(e.target.value)} /></div><div><label>种群大小</label><input className="jinp" value={gPop} onChange={e => setGPop(e.target.value)} /></div></div></div>
         <div className="jcard"><h3>命令投影</h3><textarea className="jlog jigsaw-cmd-projection" readOnly value={gCommand} rows={3} placeholder="运行命令会显示在这里..." /></div>
         <div className="jcard"><h3>实时日志</h3><textarea className="jlog log-tall jigsaw-realtime-log" readOnly value={gLog} rows={8} placeholder="实时日志会显示在这里..." /></div>
-        {gPreview && <div className="jcard"><h3>结果预览</h3><img className="jpreview-img" src={previewUrl(gPreview)} alt="拼图结果预览" /><p className="jmeta">{gPreview}</p></div>}
+        {gPreview && <div className="jcard"><h3>结果预览</h3><img className="jpreview-img" src={gPreviewUrl} alt="拼图结果预览" /><p className="jmeta">{gPreview}</p></div>}
       </div>}
 
       {showHelp && (

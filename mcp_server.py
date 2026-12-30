@@ -18,7 +18,7 @@ from typing import Any
 
 
 SERVER_NAME = "hxy-mcp-service"
-SERVER_VERSION = "1.0.0"
+SERVER_VERSION = "1.1.0"
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 BASE_URL = os.environ.get("HXY_MCP_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
 MAX_RESPONSE_CHARS = int(os.environ.get("HXY_MCP_MAX_RESPONSE_CHARS", "60000") or "60000")
@@ -344,7 +344,7 @@ def _handle(request: dict[str, Any]) -> dict[str, Any] | None:
             result = {
                 "protocolVersion": params.get("protocolVersion") or "2024-11-05",
                 "capabilities": {"tools": {"listChanged": False}, "resources": {}, "prompts": {}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION, "websiteUrl": "https://github.com/hxyz486/Forensic-Tool/tree/v1.0.0"},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION, "websiteUrl": "https://github.com/hxyz486/Forensic-Tool/tree/v1.1.0"},
             }
         elif method == "ping":
             result = {}

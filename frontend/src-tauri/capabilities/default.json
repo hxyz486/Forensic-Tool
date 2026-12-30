@@ -2,5 +2,5 @@
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "main-window",
   "windows": ["main"],
-  "permissions": ["dialog:allow-open", "dialog:allow-save", "core:window:allow-set-theme"]
+  "permissions": ["dialog:allow-open", "dialog:allow-save", "core:window:allow-set-theme", "core:event:allow-listen", "core:event:allow-unlisten", "core:window:allow-destroy"]
 }

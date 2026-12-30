@@ -1,6 +1,6 @@
 import { API_BASE, waitForNativeApi } from '../localApi'
 import { WorkspaceHeader } from '../WorkspaceHeader'
-﻿import { useEffect, useMemo, useState, type DragEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
 import { BIP39_ENGLISH_WORDS } from '../data/bip39English'
 
 
@@ -63,8 +63,14 @@ function fmtBytes(size?: number | null) {
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`
 }
 
-function previewUrl(path: string) {
-  return `${API_BASE}/api/images/preview?path=${encodeURIComponent(path)}&t=${Date.now()}`
+function previewUrl(path: string, version: number) {
+  return `${API_BASE}/api/images/preview?path=${encodeURIComponent(path)}&t=${version}`
+}
+
+// Reselecting the same file should reload it. Unrelated form edits should not.
+function useImageInput() {
+  const [image, setImage] = useState({ path: '', version: 0 })
+  return [image.path, (path: string) => setImage({ path, version: Date.now() }), previewUrl(image.path, image.version)] as const
 }
 
 const GPS_EXIF_KEYS = new Set(['Composite:GPSLatitude', 'Composite:GPSLongitude', 'Composite:GPSPosition'])
@@ -611,6 +617,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
   const [logText, setLogText] = useState('')
   const [commandText, setCommandText] = useState('')
   const [result, setResult] = useState<any>(null)
+  const resultVersion = useMemo(() => Date.now(), [result])
   const [running, setRunning] = useState(false)
   const [toolStatus, setToolStatus] = useState<ToolStatus | null>(null)
   const [showGuide, setShowGuide] = useState(false)
@@ -634,7 +641,9 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
     return () => document.removeEventListener('keydown', closeOnEscape)
   }, [resultPopupMode])
 
-  const [lsbImage, setLsbImage] = useState('')
+  const lsbRequest = useRef<AbortController | null>(null)
+  const lsbSourceRevision = useRef(0)
+  const [lsbImage, setLsbImage, lsbImageUrl] = useImageInput()
   const [lsbChannels, setLsbChannels] = useState('rgb')
   const [lsbBit, setLsbBit] = useState('0')
   const [lsbMaxBytes, setLsbMaxBytes] = useState('4096')
@@ -656,13 +665,13 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
   const [tsType, setTsType] = useState('auto')
   const [tsTimezone, setTsTimezone] = useState('UTC+08:00')
 
-  const [ocrImage, setOcrImage] = useState('')
+  const [ocrImage, setOcrImage, ocrImageUrl] = useImageInput()
   const [ocrRecognizeCodes, setOcrRecognizeCodes] = useState(true)
   const [ocrRecognizeText, setOcrRecognizeText] = useState(true)
   const [exifFile, setExifFile] = useState('')
 
-  const [combineImageA, setCombineImageA] = useState('')
-  const [combineImageB, setCombineImageB] = useState('')
+  const [combineImageA, setCombineImageA, combineImageAUrl] = useImageInput()
+  const [combineImageB, setCombineImageB, combineImageBUrl] = useImageInput()
   const [combineMode, setCombineMode] = useState('horizontal')
   const [combineAlign, setCombineAlign] = useState('center')
   const [combineBackground, setCombineBackground] = useState('#000000')
@@ -674,7 +683,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
   const [combineInterleaveSize, setCombineInterleaveSize] = useState('1')
   const [combineOutput, setCombineOutput] = useState('')
 
-  const [gifPath, setGifPath] = useState('')
+  const [gifPath, setGifPath, gifPathUrl] = useImageInput()
   const [gifOutputDir, setGifOutputDir] = useState('')
   const [gifPrefix, setGifPrefix] = useState('frame')
   const [gifFormat, setGifFormat] = useState('png')
@@ -685,7 +694,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
   const [mnemonicLimit, setMnemonicLimit] = useState('24')
   const [mnemonicSelectedWords, setMnemonicSelectedWords] = useState<Record<string, string>>({})
 
-  const mnemonicInputs = useMemo(() => splitMnemonicInput(mnemonicInput), [mnemonicInput])
+  const mnemonicInputs = useMemo(() => mode === 'mnemonic-autocomplete' ? splitMnemonicInput(mnemonicInput) : [], [mode, mnemonicInput])
 
   const mnemonicLimitNumber = useMemo(() => {
     const value = Number(mnemonicLimit)
@@ -749,6 +758,8 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
   const runLsb = async (outputDir = '') => {
     if (!lsbImage) { setStatusText('请先选择图片'); return null }
     setRunning(true)
+    const revision = lsbSourceRevision.current
+    lsbRequest.current = null
     setStatusText('正在提取 LSB...')
     try {
       const res = await fetch(`${API_BASE}/api/toolbox/lsb/extract`, {
@@ -767,11 +778,13 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
       })
       const data = await res.json()
       if (!res.ok) throw new Error(parseJsonError(data))
+      if (revision !== lsbSourceRevision.current) return null
       setResult(data)
       setStatusText(`提取完成：${data.bytes} 字节`)
       setLogText(`输出文件：${data.output}\n\n文本预览：\n${data.text_preview || '(无可读文本)'}\n\nHEX 预览：\n${data.hex_preview}`)
       return data
     } catch (e: any) {
+      if (revision !== lsbSourceRevision.current) return null
       setStatusText('提取失败')
       setLogText(e.message || 'LSB 提取失败')
       return null
@@ -885,7 +898,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
       const codeCount = Array.isArray(data.codes) ? data.codes.length : 0
       const ocrCount = Array.isArray(data.ocr?.lines) ? data.ocr.lines.length : 0
       setStatusText(`识别完成：条码 ${codeCount} 个，文本 ${ocrCount} 行`)
-      setLogText(JSON.stringify(data, null, 2))
+      if (!embedded) setLogText(JSON.stringify(data, null, 2))
     } catch (e: any) {
       setStatusText('识别失败')
       setLogText(e.message || '二维码/OCR 识别失败')
@@ -996,15 +1009,16 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
     }
   }
 
-  const renderInlineResult = (target: ResultPopupMode) => {
-    const payload = getResultDialogPayload(target)
+  const inlineResult = useMemo(() => {
+    if (!embedded || (mode !== 'exif' && mode !== 'ocr-barcode')) return null
+    const payload = getResultDialogPayload(mode)
     if (!payload) return null
     return <section className="jcard desk-processing-output" aria-label={payload.title}>
       <h3>{payload.title}</h3>
       {renderPreviewSummaryCards(payload.summaryCards)}
       {renderPreviewSections(payload.sections, payload.emptyText)}
     </section>
-  }
+  }, [embedded, mode, result, toolStatus])
 
   const renderResultPopoutCard = (target: ResultPopupMode, title: string, description: string, readyText?: string) => (
     <section className="jcard result-popout-card">
@@ -1141,59 +1155,77 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
   const lsbResultText = result?.text_preview || ''
   const lsbResultHex = result?.hex_preview || ''
   const lsbOutputPreview = logText || '提取的数据将显示在这里...'
-  const lsbDisplayPath = lsbViewMode === 'original' ? lsbImage : (lsbPlanePreview || lsbImage)
-  const lsbDisplayName = lsbViewMode === 'original' ? (lsbLoadedName || '原图') : lsbPreviewLabel
+  const showPlane = lsbViewMode !== 'original'
+  const lsbDisplayUrl = showPlane && lsbPlanePreview ? lsbPlanePreview : lsbImageUrl
+  const lsbDisplayName = showPlane && lsbPlanePreview ? lsbPreviewLabel : (lsbLoadedName || '原图')
 
-  const refreshLsbPreview = async (
-    channels = lsbChannels,
-    bit = lsbBit,
-    order = lsbOrder,
-    imagePath = lsbImage,
-  ) => {
-    if (!imagePath) {
+  useEffect(() => {
+    if (!lsbPlanePreview) return
+    return () => URL.revokeObjectURL(lsbPlanePreview)
+  }, [lsbPlanePreview])
+
+  useEffect(() => {
+    if (!showPlane) {
+      setLsbPlanePreview('')
+      return
+    }
+    if (!lsbImage) {
       setStatusText('请先选择图片')
-      return null
+      return
     }
-    setStatusText(`正在生成 ${channels.toUpperCase()} 通道 bit ${bit} 预览...`)
-    try {
-      const res = await fetch(`${API_BASE}/api/toolbox/lsb/preview`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          image_path: imagePath,
-          channels,
-          bit: parseInt(bit, 10) || 0,
-          order,
-        }),
-      })
-      const data = await res.json()
-      if (!res.ok) throw new Error(parseJsonError(data))
-      setLsbPlanePreview(data.preview)
-      setLsbPreviewLabel(`${channels.toUpperCase()} 通道 bit ${bit} 位平面预览`)
-      setStatusText(`已生成 ${channels.toUpperCase()} 通道 bit ${bit} 预览`)
-      return data
-    } catch (e: any) {
-      setStatusText('位平面预览失败')
-      setLogText(e.message || '位平面预览失败')
-      return null
+    const request = new AbortController()
+    lsbRequest.current = request
+    const label = `${lsbChannels.toUpperCase()} 通道 bit ${lsbBit}`
+    setStatusText(`正在生成 ${label} 预览...`)
+    const timer = window.setTimeout(async () => {
+      try {
+        const res = await fetch(`${API_BASE}/api/toolbox/lsb/plane`, {
+          method: 'POST',
+          signal: request.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ image_path: lsbImage, channels: lsbChannels, bit: Number(lsbBit), order: lsbOrder }),
+        })
+        if (!res.ok) throw new Error(parseJsonError(await res.json()))
+        const blob = await res.blob()
+        if (request.signal.aborted) return
+        setLsbPlanePreview(URL.createObjectURL(blob))
+        setLsbPreviewLabel(`${label} 位平面预览`)
+        if (lsbRequest.current === request) setStatusText(`已生成 ${label} 预览`)
+      } catch (error) {
+        if (request.signal.aborted) return
+        setLsbPlanePreview('')
+        if (lsbRequest.current === request) {
+          setStatusText('位平面预览失败')
+          setLogText(error instanceof Error ? error.message : '位平面预览失败')
+        }
+      }
+    }, 20)
+    return () => {
+      window.clearTimeout(timer)
+      request.abort()
     }
-  }
+  }, [lsbImage, showPlane, lsbChannels, lsbBit, lsbOrder])
 
   const selectLsbPlane = (channel: string, bit: string) => {
     setLsbChannels(channel)
     setLsbBit(bit)
     setLsbViewMode(channel)
-    void refreshLsbPreview(channel, bit)
   }
 
-  const pickLsbImage = async () => {
-    const selected = String(await pickFile('image') || '')
-    if (!selected) return
-    setLsbImage(selected)
+  const loadLsbImage = (path: string) => {
+    lsbSourceRevision.current++
+    setResult(null)
+    setLogText('')
+    setLsbImage(path)
     setLsbPlanePreview('')
     setLsbPreviewLabel('原图')
     setLsbViewMode('original')
-    setStatusText(`已加载图像：${selected}`)
+    setStatusText(path ? `已加载图像：${path}` : '已重置 LSB 工作区')
+  }
+
+  const pickLsbImage = async () => {
+    const selected = await pickFile('image')
+    if (selected) loadLsbImage(selected)
   }
 
   const onLsbDrop = (event: DragEvent<HTMLDivElement>) => {
@@ -1201,14 +1233,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
     const textPath = event.dataTransfer.getData('text/plain')?.trim()
     const firstFile = event.dataTransfer.files?.[0] as (File & { path?: string }) | undefined
     const droppedPath = firstFile?.path || textPath
-    if (droppedPath) {
-      setLsbImage(droppedPath)
-      setLsbPlanePreview('')
-      setLsbPreviewLabel('原图')
-      setLsbViewMode('original')
-      setStatusText(`已加载图像：${droppedPath}`)
-      return
-    }
+    if (droppedPath) return loadLsbImage(droppedPath)
     setStatusText('当前窗口无法读取拖拽文件路径，请点击“加载图像”选择文件')
   }
 
@@ -1238,7 +1263,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
         <button className="lsb-toolbar-btn" onClick={pickLsbImage}>加载图像</button>
         <button className="lsb-toolbar-btn" onClick={exportLsbData} disabled={running}>导出数据</button>
         <span className="lsb-toolbar-spacer" />
-        <button className="lsb-toolbar-btn" onClick={() => { setLsbImage(''); setLsbPlanePreview(''); setLsbPreviewLabel('原图'); setLsbViewMode('original'); setLogText(''); setResult(null); setStatusText('已重置 LSB 工作区') }}>重置</button>
+        <button className="lsb-toolbar-btn" onClick={() => loadLsbImage('')}>重置</button>
       </div>
 
       <aside className="lsb-side lsb-left-panel">
@@ -1256,7 +1281,6 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
                 }
                 if (['r', 'g', 'b', 'a'].includes(item.id)) {
                   setLsbChannels(item.id)
-                  void refreshLsbPreview(item.id, lsbBit)
                   return
                 }
               }}
@@ -1290,7 +1314,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
           <button className={lsbViewMode === 'extract' ? 'active' : ''} onClick={() => setLsbViewMode('extract')}>提取</button>
         </div>
         <div className="lsb-action-grid">
-          <button onClick={() => { setLsbChannels('rgb'); setLsbBit('0'); setLsbViewMode('r'); void refreshLsbPreview('rgb', '0') }}>全选</button>
+          <button onClick={() => { setLsbChannels('rgb'); setLsbBit('0'); setLsbViewMode('r') }}>全选</button>
           <button onClick={() => { setLsbChannels('rgb'); setLsbBit('0'); setLsbPlanePreview(''); setLsbPreviewLabel('原图'); setLsbViewMode('original'); setLogText(''); setResult(null); setStatusText('已清除提取结果') }}>清除选择</button>
         </div>
 
@@ -1304,7 +1328,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
       >
         {lsbImage ? (
           <div className="lsb-image-wrap">
-            <img src={previewUrl(lsbDisplayPath)} alt={lsbDisplayName || 'LSB 图像预览'} />
+            <img src={lsbDisplayUrl} alt={lsbDisplayName || 'LSB 图像预览'} />
             <p>{lsbDisplayName}</p>
           </div>
         ) : (
@@ -1320,13 +1344,13 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
       <aside className="lsb-side lsb-right-panel">
         <h3>位平面预览</h3>
         <div className="lsb-mini-preview">
-          {lsbImage ? <img src={previewUrl(lsbDisplayPath)} alt={lsbDisplayName || '隐写分析预览'} /> : <span>加载图像后显示分析预览</span>}
+          {lsbImage ? <img src={lsbDisplayUrl} alt={lsbDisplayName || '隐写分析预览'} /> : <span>加载图像后显示分析预览</span>}
         </div>
 
         <h3>数据提取</h3>
         <div className="lsb-toggle-grid">
-          <button className={lsbOrder === 'lsb' ? 'active' : ''} onClick={() => { setLsbOrder('lsb'); if (lsbImage && lsbViewMode !== 'original') void refreshLsbPreview(lsbChannels, lsbBit, 'lsb') }}>LSB（低位优先）</button>
-          <button className={lsbOrder === 'msb' ? 'active' : ''} onClick={() => { setLsbOrder('msb'); if (lsbImage && lsbViewMode !== 'original') void refreshLsbPreview(lsbChannels, lsbBit, 'msb') }}>MSB（高位优先）</button>
+          <button className={lsbOrder === 'lsb' ? 'active' : ''} onClick={() => setLsbOrder('lsb')}>LSB（低位优先）</button>
+          <button className={lsbOrder === 'msb' ? 'active' : ''} onClick={() => setLsbOrder('msb')}>MSB（高位优先）</button>
           <button className={!lsbReverse ? 'active' : ''} onClick={() => setLsbReverse(false)}>顺序提取</button>
           <button className={lsbReverse ? 'active' : ''} onClick={() => setLsbReverse(true)}>逆序提取</button>
         </div>
@@ -1442,7 +1466,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
         </section>
         <section className="jcard">
           {renderPreviewResultShell('结果预览', summaryCards, sections, '读取或修复后会按检测结论、推荐尺寸和输出信息展示结果。')}
-          {result?.output ? <img className="jpreview-img" src={previewUrl(result.output)} alt="修复预览" /> : null}
+          {result?.output ? <img className="jpreview-img" src={previewUrl(result.output, resultVersion)} alt="修复预览" /> : null}
         </section>
       </div>
     )
@@ -1505,7 +1529,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
             <label><input type="checkbox" checked={ocrRecognizeCodes} onChange={e => setOcrRecognizeCodes(e.target.checked)} /> 二维码/条码识别</label>
             <label><input type="checkbox" checked={ocrRecognizeText} onChange={e => setOcrRecognizeText(e.target.checked)} /> OCR 文字识别</label>
           </div>
-          {ocrImage ? <img className="ocr-image-preview" src={previewUrl(ocrImage)} alt="待识别图片" /> : null}
+          {ocrImage ? <img className="ocr-image-preview" src={ocrImageUrl} alt="待识别图片" /> : null}
           <button className="jbtn jbtn-run" onClick={recognizeOcrBarcode} disabled={running || toolStatus?.available === false}>开始识别</button>
           {(formats.length > 0 || protocols.length > 0) && <details className="desk-processing-details">
             <summary>支持的文件格式与识别协议</summary>
@@ -1514,7 +1538,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
           </details>}
         </div>
       </section>
-      {embedded ? renderInlineResult('ocr-barcode') : renderResultPopoutCard(
+      {embedded ? inlineResult : renderResultPopoutCard(
         'ocr-barcode',
         '识别结果窗口',
         '识别完成后会弹出独立小窗口，按二维码、条码和 OCR 文本分组展示。',
@@ -1543,7 +1567,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
             </details>
           </div>
         </section>
-        {embedded ? renderInlineResult('exif') : renderResultPopoutCard(
+        {embedded ? inlineResult : renderResultPopoutCard(
           'exif',
           'EXIF 信息窗口',
           '读取完成后会弹出独立小窗口，按文件、图像、拍摄参数、GPS 和元数据分组展示。',
@@ -1585,13 +1609,13 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
             <input className="jinp flex-1" value={combineImageA} onChange={e => setCombineImageA(e.target.value)} placeholder="选择第一张图片" />
             <button className="jbtn" onClick={async () => setCombineImageA(String(await pickFile('image') || combineImageA))}>选择</button>
           </div>
-          {combineImageA ? <img className="ocr-image-preview" src={previewUrl(combineImageA)} alt="图片 A 预览" /> : null}
+          {combineImageA ? <img className="ocr-image-preview" src={combineImageAUrl} alt="图片 A 预览" /> : null}
           <label>{combineMode === 'blind-decode' ? '图片 B：带水印图' : combineMode === 'blind-encode' ? '图片 B：水印图' : '图片 B'}</label>
           <div className="jrow">
             <input className="jinp flex-1" value={combineImageB} onChange={e => setCombineImageB(e.target.value)} placeholder="选择第二张图片" />
             <button className="jbtn" onClick={async () => setCombineImageB(String(await pickFile('image') || combineImageB))}>选择</button>
           </div>
-          {combineImageB ? <img className="ocr-image-preview" src={previewUrl(combineImageB)} alt="图片 B 预览" /> : null}
+          {combineImageB ? <img className="ocr-image-preview" src={combineImageBUrl} alt="图片 B 预览" /> : null}
           <div className="param-row">
             <div className="param-item">
               <label>组合模式</label>
@@ -1657,7 +1681,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
       </section>
       <section className="jcard">
         {renderPreviewResultShell('结果预览', summaryCards, sections, '生成后会显示输出路径、尺寸和处理说明。', logText)}
-        {result?.output ? <img className="jpreview-img" src={previewUrl(result.output)} alt="双图组合结果" /> : null}
+        {result?.output ? <img className="jpreview-img" src={previewUrl(result.output, resultVersion)} alt="双图组合结果" /> : null}
       </section>
     </div>
     )
@@ -1694,7 +1718,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
               <input className="jinp flex-1" value={gifPath} onChange={e => setGifPath(e.target.value)} placeholder="选择 .gif 动图" />
               <button className="jbtn" onClick={async () => setGifPath(String(await pickFile('image') || gifPath))}>选择 GIF</button>
             </div>
-            {gifPath ? <img className="ocr-image-preview" src={previewUrl(gifPath)} alt="GIF 预览" /> : null}
+            {gifPath ? <img className="ocr-image-preview" src={gifPathUrl} alt="GIF 预览" /> : null}
             <div className="param-row">
               <div className="param-item"><label>输出目录</label><input className="jinp" value={gifOutputDir} onChange={e => setGifOutputDir(e.target.value)} placeholder="留空自动输出" /></div>
               <div className="param-item"><label>帧名前缀</label><input className="jinp" value={gifPrefix} onChange={e => setGifPrefix(e.target.value)} /></div>
@@ -1725,7 +1749,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
               {frames.map((frame: any) => (
                 <div className="ocr-code-card" key={frame.path}>
                   <span>Frame {frame.index} / {frame.duration_ms}ms</span>
-                  <img className="ocr-image-preview" src={previewUrl(frame.path)} alt={`Frame ${frame.index}`} />
+                  <img loading="lazy" decoding="async" className="ocr-image-preview" src={previewUrl(frame.path, resultVersion)} alt={`Frame ${frame.index}`} />
                 </div>
               ))}
             </div>

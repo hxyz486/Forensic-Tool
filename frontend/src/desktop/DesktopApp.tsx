@@ -1,3 +1,4 @@
+import { canCloseNotebook } from '../pages/notebook/closeGuard'
 import { ArrowRight, ChevronRight, LayoutGrid, Moon, Search, Sun, Wrench, X } from 'lucide-react'
 import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties } from 'react'
 import { WorkspaceFrame } from '../WorkspaceHeader'
@@ -139,11 +140,15 @@ export default function DesktopApp() {
     setSearch(false)
   }
 
-  function closeTool(id: ToolId) {
+  async function closeTool(id: ToolId) {
+    if (id === 'notebook' && !await canCloseNotebook()) {
+      setPage('notebook')
+      return
+    }
     const index = tabs.indexOf(id)
     const rest = tabs.filter(tab => tab !== id)
-    setTabs(rest)
-    if (page === id) setPage(rest[index] ?? rest[index - 1] ?? 'home')
+    setTabs(current => current.filter(tab => tab !== id))
+    setPage(current => current === id ? (rest[index] ?? rest[index - 1] ?? 'home') : current)
   }
 
   const goHome = useCallback(() => setPage('home'), [])

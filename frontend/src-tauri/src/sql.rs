@@ -398,6 +398,8 @@ fn read_dump(
     let mut tables: Vec<Table> = Vec::new();
     let mut lookup = HashMap::new();
     let mut ignored = 0u64;
+    // Keep a bounded number of writers open for dumps with many small INSERTs.
+    let mut writers: HashMap<usize, BufWriter<File>> = HashMap::new();
     scan(source, size, job, |sql| {
         job.check()?;
         if sql.is_empty() {
@@ -489,12 +491,21 @@ fn read_dump(
                 let Some(SetExpr::Values(values)) = insert.source.map(|query| *query.body) else {
                     return Err(format!("表 {name} 的 INSERT 必须使用 VALUES"));
                 };
-                let mut file = BufWriter::new(
-                    OpenOptions::new()
-                        .append(true)
-                        .open(spool.join(index.to_string()))
-                        .map_err(io_error)?,
-                );
+                if writers.len() >= 32 && !writers.contains_key(&index) {
+                    for (_, mut writer) in writers.drain() {
+                        writer.flush().map_err(io_error)?;
+                    }
+                }
+                let file = match writers.entry(index) {
+                    std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
+                    std::collections::hash_map::Entry::Vacant(entry) => {
+                        let file = OpenOptions::new()
+                            .append(true)
+                            .open(spool.join(index.to_string()))
+                            .map_err(io_error)?;
+                        entry.insert(BufWriter::new(file))
+                    }
+                };
                 for values in values.rows {
                     job.check()?;
                     if values.len() != order.len() {
@@ -504,16 +515,18 @@ fn read_dump(
                     for (position, value) in order.iter().zip(values) {
                         row[*position] = literal(value)?;
                     }
-                    serde_json::to_writer(&mut file, &row).map_err(|error| error.to_string())?;
+                    serde_json::to_writer(&mut *file, &row).map_err(|error| error.to_string())?;
                     writeln!(file).map_err(io_error)?;
                     table.rows += 1;
                 }
-                file.flush().map_err(io_error)?;
             }
             _ => ignored += 1,
         }
         Ok(())
     })?;
+    for (_, mut writer) in writers {
+        writer.flush().map_err(io_error)?;
+    }
     if tables.is_empty() {
         return Err("没有找到可转换的 CREATE TABLE 定义".into());
     }
@@ -667,7 +680,14 @@ fn export_tables(
             if sheet.is_some() && table.rows > EXCEL_LIMIT {
                 warnings.push(format!("表 {} 超过 Excel 行上限，已截断工作表", table.name));
             }
-            for (row_index, record) in source.lines().enumerate() {
+            let limit = if csv_file.is_some() || html_file.is_some() {
+                usize::MAX
+            } else if sheet.is_some() {
+                EXCEL_LIMIT as usize
+            } else {
+                MARKDOWN_LIMIT as usize
+            };
+            for (row_index, record) in source.lines().take(limit).enumerate() {
                 job.check()?;
                 let row_index = row_index as u64;
                 let row: Vec<Option<String>> = serde_json::from_str(&record.map_err(io_error)?)
@@ -862,6 +882,29 @@ DROP TABLE `记录`;"#).unwrap();
             .contains("&lt;script&gt;"));
         assert!(result.output_dir.join("导出.xlsx").is_file());
         assert!(!result.output_dir.join("database.db").exists());
+    }
+
+    #[test]
+    fn preserves_interleaved_inserts_across_writer_evictions() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("input.sql");
+        let mut dump = String::new();
+        for i in 0..35 {
+            dump.push_str(&format!("CREATE TABLE t{i} (n int);"));
+        }
+        for n in 0..3 {
+            for i in 0..35 {
+                dump.push_str(&format!("INSERT INTO t{i} VALUES ({n});"));
+            }
+        }
+        fs::write(&source, dump).unwrap();
+        let result = convert(&source, root.path(), &["csv".into()], &Job::new()).unwrap();
+        assert_eq!(result.rows, 105);
+        for i in 0..35 {
+            let csv = result.output_dir.join(format!("csv/t{i}.csv"));
+            let text = fs::read_to_string(csv).unwrap();
+            assert_eq!(text.lines().skip(1).collect::<Vec<_>>(), ["0", "1", "2"]);
+        }
     }
 
     #[test]

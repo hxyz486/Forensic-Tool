@@ -1,596 +1,510 @@
-import { API_BASE, waitForNativeApi } from '../localApi'
-import { ChevronDown, ChevronRight, FileText, Pencil, Trash2 } from 'lucide-react'
-import { useCallback, useEffect, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, lazy, Suspense } from 'react'
+import { BookOpen, CalendarDays, Columns2, FilePlus2, Files, FolderOpen, FolderPlus, Hash,
+  List, Network, PanelRight, PenLine, Plus, RefreshCw, Save, Search, SquareTerminal, X, type LucideIcon } from 'lucide-react'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { isTauri } from '@tauri-apps/api/core'
+import type { EditorView } from '@codemirror/view'
+import { waitForNativeApi } from '../localApi'
+import { registerNotebookGuard } from './notebook/closeGuard'
+import { api, buildIndex, dirty, files, flush, outline, parent, readNote, title,
+  type Index, type Metadata, type Mode, type NodeInfo, type Note } from './notebook/vault'
+import { Picker, SearchPanel, Tree } from './notebook/Explorer'
+import Editor from './notebook/Editor'
+import './notebook/notebook.css'
 
-
-interface Props { active: boolean; onBack: () => void }
-interface NotebookNode {
-  name: string
-  path: string
-  type: 'folder' | 'file'
-  children?: NotebookNode[]
-  modified_ns?: number
-  size?: number
-}
-interface SearchResult { path: string; name: string; preview: string }
-interface NotebookDocument {
-  path: string
-  content: string
-  savedContent: string
-  revision: string
-  encoding: string
-}
-interface NotebookContextMenu { x: number; y: number; node: NotebookNode | null }
-type NotebookDialog =
+const Reading = lazy(() => import('./notebook/Reading'))
+const Graph = lazy(() => import('./notebook/Graph'))
+type Dialog =
   | { kind: 'create'; itemType: 'file' | 'folder'; parent: string; value: string }
-  | { kind: 'rename'; node: NotebookNode; value: string }
-  | { kind: 'delete'; node: NotebookNode }
+  | { kind: 'rename'; node: NodeInfo; value: string }
+  | { kind: 'delete'; node: NodeInfo }
+type Vault = { name: string; vault: string; tree: NodeInfo }
+const belongs = (path: string, folder: string) => path === folder || path.startsWith(folder + '/')
 
-const EMPTY_DOCUMENT: NotebookDocument = { path: '', content: '', savedContent: '', revision: '', encoding: '' }
-const ICON_BACK = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m15 18-6-6 6-6"/></svg>'
-const ICON_NEW_NOTE = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Z"/><path d="M14 2v6h6"/><path d="M12 18v-6"/><path d="M9 15h6"/></svg>'
-const ICON_NEW_FOLDER = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 10v6"/><path d="M9 13h6"/><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>'
-const ICON_SEARCH = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>'
-const ICON_REFRESH = '<svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8.1 8.1 0 1 0 .5 4"/><path d="M20 4v7h-7"/></svg>'
-
-
-function parseJsonError(data: unknown) {
-  if (data && typeof data === 'object' && 'detail' in data) return String((data as any).detail)
-  if (data && typeof data === 'object' && 'message' in data) return String((data as any).message)
-  return typeof data === 'string' ? data : JSON.stringify(data)
+function Icon({ icon: Symbol, label, selected, run }: {
+  icon: LucideIcon; label: string; selected?: boolean; run: () => void
+}) {
+  return <button className="nb-icon" aria-label={label} title={label} aria-pressed={selected} onClick={run}><Symbol size={17} /></button>
 }
 
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(`${API_BASE}${path}`, init)
-  const data = await response.json().catch(() => ({}))
-  if (!response.ok) {
-    const error = new Error(parseJsonError(data)) as Error & { status?: number }
-    error.status = response.status
-    throw error
-  }
-  return data as T
-}
+export default function NotebookWorkbench({ active }: { active: boolean; onBack: () => void }) {
+  const [vault, setVault] = useState<Vault>()
+  const [metadata, setMetadata] = useState<Index>({})
+  const [expanded, setExpanded] = useState(new Set<string>())
+  const [folder, setFolder] = useState('')
+  const [side, setSide] = useState<'files' | 'search' | 'tags' | ''>('files')
+  const [right, setRight] = useState(window.innerWidth >= 1120)
+  const [width, setWidth] = useState(208)
+  const [graph, setGraph] = useState(false)
+  const [picker, setPicker] = useState<'open' | 'commands'>()
+  const [menu, setMenu] = useState<{ x: number; y: number; node: NodeInfo }>()
+  const [dialog, setDialog] = useState<Dialog>()
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const lock = useRef(false)
+  const tabs = useRef<Note[]>([])
+  const [note, setNote] = useState<Note>()
+  const [snapshot, setSnapshot] = useState('')
+  const [, render] = useState(0)
+  const editor = useRef<EditorView | null>(null)
+  const body = useRef<HTMLDivElement>(null)
+  const generation = useRef(0)
+  const pendingEdits = useRef<Map<string, Metadata>>()
+  const navigation = useRef(0)
+  const previewTimer = useRef<number>()
+  const doc = note?.path || ''
+  const mode = note?.mode || 'edit'
+  const entries = useMemo(() => vault ? files(vault.tree) : [], [vault])
+  const index = useMemo(() => buildIndex(entries, metadata), [entries, metadata])
+  const names = useMemo(() => entries.map(n => index.linkName(n.path)), [entries, index])
+  const headings = useMemo(() => outline(snapshot), [snapshot])
 
-function flattenFiles(node: NotebookNode): NotebookNode[] {
-  if (node.type === 'file') return [node]
-  return (node.children || []).flatMap(flattenFiles)
-}
+  useLayoutEffect(() => {
+    if (body.current) body.current.inert = busy
+  }, [busy])
 
-function parentPath(path: string) {
-  const index = path.lastIndexOf('/')
-  return index < 0 ? '' : path.slice(0, index)
-}
-
-function expandParents(path: string, previous: Set<string>) {
-  const next = new Set(previous)
-  let current = parentPath(path)
-  while (current) {
-    next.add(current)
-    current = parentPath(current)
-  }
-  return next
-}
-
-export default function NotebookWorkbench({ active, onBack }: Props) {
-  const [tree, setTree] = useState<NotebookNode | null>(null)
-  const [document, setDocument] = useState<NotebookDocument>(EMPTY_DOCUMENT)
-  const [vaultName, setVaultName] = useState('your_notebook')
-  const [vaultPath, setVaultPath] = useState('')
-  const [selectedFolder, setSelectedFolder] = useState('')
-  const [openFolders, setOpenFolders] = useState<Set<string>>(new Set())
-  const [newName, setNewName] = useState('')
-  const [searchOpen, setSearchOpen] = useState(false)
-  const [searchText, setSearchText] = useState('')
-  const [searchResults, setSearchResults] = useState<SearchResult[]>([])
-  const [status, setStatus] = useState('正在加载做题笔记…')
-  const [busy, setBusy] = useState(true)
-  const [leftWidth, setLeftWidth] = useState(300)
-  const [contextMenu, setContextMenu] = useState<NotebookContextMenu | null>(null)
-  const [dialog, setDialog] = useState<NotebookDialog | null>(null)
-
-  const dirty = document.path !== '' && document.content !== document.savedContent
-
-  const refreshTree = useCallback(async () => {
-    const data = await requestJson<NotebookNode>('/api/notebook/tree')
-    setTree(data)
-    return data
+  const notify = useCallback((tab: Note, meta?: Metadata) => {
+    if (meta) {
+      pendingEdits.current?.set(tab.path, meta)
+      setMetadata(old => ({ ...old, [tab.path]: meta }))
+    }
+    render(v => v + 1)
   }, [])
 
-  const canLeaveCurrent = useCallback(() => {
-    return !dirty || window.confirm(`“${document.path}”有未保存修改，确定放弃并继续吗？`)
-  }, [dirty, document.path])
+  const focus = useCallback((tab?: Note) => {
+    clearTimeout(previewTimer.current)
+    setNote(tab)
+    setSnapshot(tab?.content || '')
+    setGraph(false)
+    setMessage('')
+    const directory = parent(tab?.path || '')
+    setFolder(directory)
+    setExpanded(old => {
+      const next = new Set(old)
+      for (let path = directory; path; path = parent(path)) next.add(path)
+      return next
+    })
+    render(v => v + 1)
+  }, [])
 
-  const loadNote = useCallback(async (path: string, skipGuard = false) => {
-    if (!path || (path === document.path && !skipGuard)) return true
-    if (!skipGuard && (busy || !canLeaveCurrent())) return false
-    setBusy(true)
+  const open = useCallback(async (path: string, reload = false, heading = '') => {
+    const id = ++navigation.current
     try {
-      const data = await requestJson<any>(`/api/notebook/read?path=${encodeURIComponent(path)}`)
-      const content = String(data.content ?? '').replace(/\r\n?/g, '\n')
-      setDocument({
-        path: data.path,
-        content,
-        savedContent: content,
-        revision: data.revision,
-        encoding: data.encoding || 'utf-8',
-      })
-      setOpenFolders(previous => expandParents(data.path, previous))
-      setStatus(`已打开：${data.path}`)
-      return true
-    } catch (error: any) {
-      setStatus(`打开失败：${error.message}`)
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }, [busy, canLeaveCurrent, document.path])
-
-  const saveCurrent = useCallback(async (force = false) => {
-    if (busy || !dirty) return false
-    const { path, content, revision } = document
-    setBusy(true)
-    try {
-      const data = await requestJson<any>('/api/notebook/save', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          path,
-          content,
-          expected_modified_ns: revision,
-          force,
-        }),
-      })
-      setDocument(previous => ({ ...previous, savedContent: content, revision: data.revision, encoding: 'utf-8' }))
-      setStatus(`已保存：${data.path}`)
-      return true
-    } catch (error: any) {
-      if (error.status === 409 && !force && window.confirm(`${error.message}\n\n确定用当前内容覆盖磁盘文件吗？`)) {
-        return await saveCurrent(true)
+      let item = tabs.current.find(t => t.path === path)
+      if (!item || reload) {
+        const next = await readNote(path)
+        if (id !== navigation.current) return
+        if (item) {
+          next.mode = item.mode
+          tabs.current[tabs.current.indexOf(item)] = next
+        } else tabs.current.push(next)
+        item = next
       }
-      setStatus(`保存失败：${error.message}`)
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }, [busy, dirty, document])
-
-  useEffect(() => {
-    const boot = async () => {
-      try {
-        const info = await requestJson<any>('/api/notebook/status')
-        setVaultName(info.name || 'your_notebook')
-        setVaultPath(info.vault || '')
-        const root = await refreshTree()
-        const first = flattenFiles(root)[0]
-        if (first) await loadNote(first.path, true)
-        else setStatus('当前文件夹暂无笔记')
-      } catch (error: any) {
-        setStatus(`做题笔记加载失败：${error.message}`)
-      } finally {
-        setBusy(false)
+      focus(item)
+      if (heading) {
+        const found = outline(item.content).find(h => h.text === heading)
+        if (found) requestAnimationFrame(() => jump(found.offset, heading))
       }
+    } catch (err: any) { if (id === navigation.current) setMessage(err.message) }
+  }, [focus])
+
+  const saveAll = useCallback(async () => {
+    for (const tab of tabs.current) {
+      if (!await flush(tab, notify)) { focus(tab); return false }
     }
-    void boot()
+    const pending = tabs.current.find(dirty)
+    if (pending) { focus(pending); return false }
+    return true
+  }, [notify, focus])
+
+  const installTree = useCallback((data: Vault) => {
+    setVault(data)
+    const id = ++generation.current
+    const updates = new Map<string, Metadata>()
+    pendingEdits.current = updates
+    void api<Index>('index').then(result => {
+      if (id !== generation.current) return
+      pendingEdits.current = undefined
+      setMetadata({ ...result, ...Object.fromEntries(updates) })
+    }).catch(error => { if (id === generation.current) setMessage(error.message) })
   }, [])
 
   useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (active && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
-        event.preventDefault()
-        void saveCurrent()
-      }
-    }
-    const onBeforeUnload = (event: BeforeUnloadEvent) => {
-      if (!dirty) return
-      event.preventDefault()
-      event.returnValue = ''
-    }
-    window.addEventListener('keydown', onKeyDown)
-    window.addEventListener('beforeunload', onBeforeUnload)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      window.removeEventListener('beforeunload', onBeforeUnload)
-    }
-  }, [active, dirty, saveCurrent])
+    let alive = true
+    void Promise.all([api<Vault>('status'), api<NodeInfo>('tree')]).then(([info, tree]) => {
+      if (!alive) return
+      installTree({ ...info, tree })
+      const first = files(tree)[0]
+      if (first) void open(first.path)
+    }).catch(error => { if (alive) setMessage(error.message) })
+    return () => { alive = false; navigation.current++; generation.current++; clearTimeout(previewTimer.current) }
+  }, [installTree, open])
 
   useEffect(() => {
-    if (!contextMenu) return
-    const close = () => setContextMenu(null)
-    window.addEventListener('click', close)
-    window.addEventListener('resize', close)
-    window.addEventListener('scroll', close, true)
-    return () => {
-      window.removeEventListener('click', close)
-      window.removeEventListener('resize', close)
-      window.removeEventListener('scroll', close, true)
+    const guard = async () => {
+      if (lock.current) return false
+      const ok = await saveAll()
+      if (!ok) {
+        setDialog(undefined)
+        setPicker(undefined)
+        setMenu(undefined)
+      }
+      return ok
     }
-  }, [contextMenu])
+    const unregister = registerNotebookGuard(guard)
+    function beforeUnload(e: BeforeUnloadEvent) {
+      if (tabs.current.some(dirty)) { e.preventDefault(); e.returnValue = '' }
+    }
+    window.addEventListener('beforeunload', beforeUnload)
+    const listener = isTauri() ? getCurrentWindow().onCloseRequested(async e => {
+      if (!await guard()) e.preventDefault()
+    }).catch(() => undefined) : undefined
+    return () => {
+      unregister()
+      window.removeEventListener('beforeunload', beforeUnload)
+      void listener?.then(stop => stop?.())
+    }
+  }, [saveAll])
 
   useEffect(() => {
-    if (!dialog) return
-    const closeOnEscape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape' && !busy) setDialog(null)
-    }
-    window.addEventListener('keydown', closeOnEscape)
-    return () => window.removeEventListener('keydown', closeOnEscape)
-  }, [busy, dialog])
+    if (!active) return
+    body.current?.querySelector('.nb-tabs [aria-current=true]')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    if (note && !note.content && !graph && !lock.current) editor.current?.focus()
+  }, [active, note, graph])
 
-  const openNotebookFolder = async () => {
-    if (busy || !canLeaveCurrent()) return
-    const api = await waitForNativeApi()
-    const nativePath = api?.choose_folder ? await api.choose_folder() : ''
-    const picked = nativePath || (!api?.choose_folder ? window.prompt('请输入笔记文件夹完整路径', vaultPath) : '')
-    if (!picked) { setStatus('已取消打开文件夹'); return }
+  const change = useCallback((value: string) => {
+    if (!note) return
+    const wasDirty = dirty(note)
+    note.content = value
+    if (dirty(note) !== wasDirty) notify(note)
+    clearTimeout(previewTimer.current)
+    previewTimer.current = window.setTimeout(() => setSnapshot(note.content), 140)
+    clearTimeout(note.timer)
+    if (!note.conflict) note.timer = window.setTimeout(() => void flush(note, notify), 700)
+  }, [note, notify])
+
+  function jump(offset: number, text: string) {
+    const view = editor.current
+    if (view) {
+      view.dispatch({ selection: { anchor: Math.min(offset, view.state.doc.length) }, scrollIntoView: true })
+      view.focus()
+    }
+    const nodes = body.current?.querySelectorAll('.nb-reading :is(h1,h2,h3,h4,h5,h6)')
+    Array.from(nodes || []).find(n => n.textContent === text)?.scrollIntoView({ block: 'nearest' })
+  }
+
+  function setMode(value: Mode) {
+    if (!note) return
+    note.mode = value
+    setGraph(false)
+    setSnapshot(note.content)
+    notify(note)
+  }
+
+  const create = useCallback((itemType: 'file' | 'folder' = 'file', directory = folder, value = '') => {
+    setDialog({ kind: 'create', itemType, parent: directory, value })
+  }, [folder])
+
+  const follow = useCallback((target: string) => {
+    const path = index.resolve(doc, target)
+    const [name, heading] = target.split('#')
+    if (path) void open(path, false, heading)
+    else if (name) create('file', name.includes('/') ? parent(name) : parent(doc), name.split('/').pop())
+  }, [doc, index, open, create])
+
+  const task = useCallback((offset: number) => {
+    if (!note || snapshot !== note.content) return
+    const insert = snapshot[offset] === ' ' ? 'x' : ' '
+    if (editor.current) editor.current.dispatch({ changes: { from: offset, to: offset + 1, insert } })
+    else {
+      const changes = { from: offset, to: offset + 1, insert }
+      if (note.editor) note.editor = note.editor.update({ changes }).state
+      change(snapshot.slice(0, offset) + insert + snapshot.slice(offset + 1))
+    }
+    setSnapshot(note.content)
+  }, [note, snapshot, change])
+
+  const run = useCallback(async (action: () => Promise<void>, save = true) => {
+    if (lock.current) return
+    lock.current = true
     setBusy(true)
+    setMessage('')
+    navigation.current++
     try {
-      const data = await requestJson<any>('/api/notebook/open-folder', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: String(picked) }),
-      })
-      setVaultName(data.name || '笔记文件夹')
-      setVaultPath(data.vault || String(picked))
-      setTree(data.tree)
-      setDocument(EMPTY_DOCUMENT)
-      setSelectedFolder('')
-      setOpenFolders(new Set())
-      const first = flattenFiles(data.tree)[0]
-      if (first) await loadNote(first.path, true)
-      else setStatus(`已打开：${data.vault}，暂无笔记`)
-    } catch (error: any) {
-      setStatus(`打开文件夹失败：${error.message}`)
-    } finally {
+      if (save && !await saveAll()) { setDialog(undefined); return }
+      await action()
+    } catch (error: any) { setMessage(error.message) }
+    finally {
+      lock.current = false
       setBusy(false)
+      requestAnimationFrame(() => { if (!editor.current?.state.doc.length && !document.querySelector('[role=dialog]')) editor.current?.focus() })
     }
-  }
+  }, [saveAll])
 
-  const refreshNotebook = async () => {
-    if (busy || !canLeaveCurrent()) return
-    setBusy(true)
-    try {
-      const root = await refreshTree()
-      if (document.path) {
-        const exists = flattenFiles(root).some(item => item.path === document.path)
-        if (exists) await loadNote(document.path, true)
-        else {
-          setDocument(EMPTY_DOCUMENT)
-          setStatus('当前笔记已被移动或删除')
-        }
-      } else {
-        setStatus('文件树已刷新')
-      }
-    } catch (error: any) {
-      setStatus(`刷新失败：${error.message}`)
-    } finally {
-      setBusy(false)
-    }
-  }
+  const refresh = useCallback(async () => {
+    if (vault) installTree({ ...vault, tree: await api<NodeInfo>('tree') })
+  }, [vault, installTree])
 
-  const createAt = async (type: 'file' | 'folder', parent: string, requestedName: string) => {
-    if (busy || (type === 'file' && !canLeaveCurrent())) return
-    const name = requestedName.trim() || (type === 'folder' ? '新文件夹' : '新笔记')
-    setBusy(true)
-    try {
-      const data = await requestJson<any>('/api/notebook/create', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ parent, name, type }),
-      })
-      setNewName('')
-      await refreshTree()
-      setOpenFolders(previous => new Set(previous).add(parent))
-      if (type === 'folder') {
-        setSelectedFolder(data.path)
-        setStatus(`已创建文件夹：${data.path}`)
-      } else {
-        await loadNote(data.path, true)
-        setStatus(`已创建笔记：${data.path}`)
-      }
-      return true
-    } catch (error: any) {
-      setStatus(`创建失败：${error.message}`)
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const createItem = async (type: 'file' | 'folder') => {
-    return await createAt(type, selectedFolder, newName)
-  }
-
-  const renamePath = async (node: NotebookNode, name: string) => {
-    if (!name.trim() || name.trim() === node.name) return true
-    setBusy(true)
-    try {
-      const data = await requestJson<any>('/api/notebook/rename', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: node.path, name }),
-      })
-      if (document.path === node.path || document.path.startsWith(`${node.path}/`)) {
-        const suffix = document.path.slice(node.path.length)
-        setDocument(previous => ({ ...previous, path: `${data.path}${suffix}` }))
-      }
-      if (selectedFolder === node.path || selectedFolder.startsWith(`${node.path}/`)) {
-        setSelectedFolder(`${data.path}${selectedFolder.slice(node.path.length)}`)
-      }
-      await refreshTree()
-      setStatus(`已重命名：${data.path}`)
-      return true
-    } catch (error: any) {
-      setStatus(`重命名失败：${error.message}`)
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const deletePath = async (node: NotebookNode) => {
-    const containsCurrent = document.path === node.path || document.path.startsWith(`${node.path}/`)
-    setBusy(true)
-    try {
-      await requestJson('/api/notebook/delete', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ path: node.path }),
-      })
-      const root = await refreshTree()
-      if (containsCurrent) {
-        setDocument(EMPTY_DOCUMENT)
-        const first = flattenFiles(root)[0]
-        if (first) await loadNote(first.path, true)
-      }
-      if (selectedFolder === node.path || selectedFolder.startsWith(`${node.path}/`)) setSelectedFolder('')
-      setStatus(`已删除：${node.name}`)
-      return true
-    } catch (error: any) {
-      setStatus(`删除失败：${error.message}`)
-      return false
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const openContextMenu = (event: ReactMouseEvent, node: NotebookNode | null) => {
-    event.preventDefault()
-    event.stopPropagation()
-    if (node?.type === 'folder') setSelectedFolder(node.path)
-    setContextMenu({
-      x: Math.max(8, Math.min(event.clientX, window.innerWidth - 220)),
-      y: Math.max(8, Math.min(event.clientY, window.innerHeight - 260)),
-      node,
+  function reload() {
+    void run(async () => {
+      await refresh()
+      if (doc) await open(doc, true)
     })
   }
 
-  const submitDialog = async () => {
-    if (!dialog || busy) return
-    let completed = false
-    if (dialog.kind === 'create') completed = Boolean(await createAt(dialog.itemType, dialog.parent, dialog.value))
-    if (dialog.kind === 'rename') completed = Boolean(await renamePath(dialog.node, dialog.value))
-    if (dialog.kind === 'delete') completed = Boolean(await deletePath(dialog.node))
-    if (completed) setDialog(null)
+  function chooseVault() {
+    void run(async () => {
+      const native = await waitForNativeApi()
+      const path = await native?.choose_folder?.()
+      if (!path) return
+      const data = await api<Vault>('open-folder', { path })
+      tabs.current = []
+      setExpanded(new Set())
+      setMetadata({})
+      setSide('files')
+      focus()
+      installTree(data)
+      const first = files(data.tree)[0]
+      if (first) await open(first.path)
+    })
   }
 
-  const moveToFolder = async (source: string, targetFolder: string) => {
-    if (busy || !source || source === targetFolder || parentPath(source) === targetFolder) return
-    setBusy(true)
-    try {
-      const data = await requestJson<any>('/api/notebook/move', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ source, target_folder: targetFolder }),
-      })
-      if (document.path === source) setDocument(previous => ({ ...previous, path: data.path }))
-      setOpenFolders(previous => new Set(previous).add(targetFolder))
-      await refreshTree()
-      setStatus(`已移动：${data.path}`)
-    } catch (error: any) {
-      setStatus(`移动失败：${error.message}`)
-    } finally {
-      setBusy(false)
+  function close(tab: Note) {
+    if (tab.error && !tab.saving && dirty(tab)) {
+      if (!confirm('此笔记未能保存。确定放弃本地修改并关闭此标签？')) return
+      tab.content = tab.saved
     }
+    void run(async () => {
+      if (!await flush(tab, notify)) { focus(tab); return }
+      const i = tabs.current.indexOf(tab)
+      tabs.current.splice(i, 1)
+      if (tab === note) focus(tabs.current[i] || tabs.current[i - 1])
+      else notify(tab)
+    }, false)
   }
 
-  const searchNotes = async () => {
-    if (!searchText.trim()) { setSearchResults([]); return }
-    try {
-      const data = await requestJson<any>(`/api/notebook/search?q=${encodeURIComponent(searchText.trim())}`)
-      setSearchResults(data.results || [])
-      setStatus(`找到 ${(data.results || []).length} 条结果`)
-    } catch (error: any) {
-      setStatus(`搜索失败：${error.message}`)
-    }
+  const remap = useCallback((source: string, target: string) => {
+    const moved = (path: string) => belongs(path, source) ? (target ? target + path.slice(source.length) : '') : path
+    tabs.current = tabs.current.filter(t => {
+      t.path = moved(t.path)
+      return Boolean(t.path)
+    })
+    if (note && !note.path) focus(tabs.current[0])
+    setExpanded(old => new Set([...old].map(moved).filter(Boolean).concat(parent(target))))
+    setFolder(old => moved(old))
+  }, [note, focus])
+
+  const move = useCallback((source: string, dest: string) => {
+    if (!source || source === dest || parent(source) === dest) return
+    void run(async () => {
+      const data = await api<{ path: string }>('move', { source, target_folder: dest })
+      remap(source, data.path)
+      await refresh()
+    })
+  }, [run, remap, refresh])
+
+  function submit() {
+    if (!dialog) return
+    void run(async () => {
+      if (dialog.kind === 'create') {
+        const data = await api<{ path: string }>('create', { type: dialog.itemType, name: dialog.value, parent: dialog.parent })
+        setDialog(undefined)
+        if (dialog.itemType === 'file') await open(data.path)
+        else { setFolder(data.path); setExpanded(old => new Set(old).add(dialog.parent).add(data.path)) }
+      } else {
+        const path = dialog.node.path
+        const data = await api<{ path?: string }>(dialog.kind, { path, ...(dialog.kind === 'rename' ? { name: dialog.value } : {}) })
+        remap(path, data.path || '')
+        setDialog(undefined)
+      }
+      await refresh()
+    })
   }
 
-  const toggleFolder = (path: string) => {
-    setSelectedFolder(path)
-    setOpenFolders(previous => {
-      const next = new Set(previous)
+  const toggle = useCallback((path: string) => {
+    setFolder(path)
+    setExpanded(old => {
+      const next = new Set(old)
       if (next.has(path)) next.delete(path)
       else next.add(path)
       return next
     })
+  }, [])
+
+  const context = useCallback((e: React.MouseEvent, node: NodeInfo) => {
+    e.preventDefault()
+    e.stopPropagation()
+    setMenu({ x: Math.min(window.innerWidth - 210, e.clientX), y: Math.min(window.innerHeight - 200, e.clientY), node })
+  }, [])
+
+  function daily() {
+    const now = new Date()
+    const name = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
+    const path = entries.find(n => n.path === name + '.md')
+    if (path) void open(path.path)
+    else create('file', '', name)
   }
 
-  const startResize = (event: ReactMouseEvent<HTMLDivElement>) => {
-    event.preventDefault()
-    const startX = event.clientX
-    const startLeft = leftWidth
-    const onMove = (moveEvent: MouseEvent) => {
-      const delta = moveEvent.clientX - startX
-      setLeftWidth(Math.max(220, Math.min(480, startLeft + delta)))
-    }
-    const onUp = () => {
-      window.removeEventListener('mousemove', onMove)
-      window.removeEventListener('mouseup', onUp)
-    }
-    window.addEventListener('mousemove', onMove)
-    window.addEventListener('mouseup', onUp)
+  const commands: Record<string, () => void> = {
+    '新建笔记    Ctrl+N': () => create(), '新建文件夹': () => create('folder'),
+    '打开笔记    Ctrl+O': () => setPicker('open'), '打开笔记文件夹': chooseVault, '打开今天的日记': daily,
+    '全文搜索    Ctrl+Shift+F': () => setSide('search'), '标签浏览': () => setSide('tags'),
+    '关系图谱    Ctrl+G': () => setGraph(true), '编辑模式': () => setMode('edit'),
+    '分栏预览': () => setMode('split'), '阅读模式': () => setMode('read'),
+    '刷新文件树': reload, '切换右侧栏': () => setRight(v => !v),
   }
 
-  const renderNode = (node: NotebookNode, level = 0): React.ReactNode => {
-    if (!node.path) return <div key="root">{(node.children || []).map(child => renderNode(child, 0))}</div>
-    const expanded = openFolders.has(node.path)
-    const active = document.path === node.path
-    const folder = node.type === 'folder'
-    const selected = folder && selectedFolder === node.path
-    const NodeIcon = folder ? (expanded ? ChevronDown : ChevronRight) : FileText
-    return (
-      <div key={node.path}>
-        <div
-          className={`note-tree-item ${active ? 'active' : ''} ${folder ? 'folder' : ''} ${selected ? 'selected' : ''}`}
-          draggable
-          onContextMenu={event => openContextMenu(event, node)}
-          onDragStart={event => {
-            event.dataTransfer.setData('text/plain', node.path)
-            event.dataTransfer.effectAllowed = 'move'
-          }}
-          onDragOver={event => {
-            if (node.type === 'folder') { event.preventDefault(); event.dataTransfer.dropEffect = 'move' }
-          }}
-          onDrop={event => {
-            if (node.type !== 'folder') return
-            event.preventDefault()
-            event.stopPropagation()
-            void moveToFolder(event.dataTransfer.getData('text/plain'), node.path)
-          }}
-        >
-          <button
-            className="note-tree-main"
-            style={{ paddingLeft: `${12 + level * 16}px` }}
-            title={node.path}
-            aria-current={active ? 'true' : undefined}
-            aria-expanded={folder ? expanded : undefined}
-            onClick={() => node.type === 'file' ? void loadNote(node.path) : toggleFolder(node.path)}
-          >
-            <NodeIcon size={15} aria-hidden="true" />
-            <span>{node.name}</span>
-          </button>
-          <button className="note-tree-rename" aria-label={`重命名 ${node.name}`} title="重命名" onClick={event => { event.stopPropagation(); setDialog({ kind: 'rename', node, value: node.name }) }}><Pencil size={14} /></button>
-          <button className="note-tree-delete" aria-label={`删除 ${node.name}`} title="删除" onClick={event => { event.stopPropagation(); setDialog({ kind: 'delete', node }) }}><Trash2 size={14} /></button>
-        </div>
-        {node.type === 'folder' && expanded ? (node.children || []).map(child => renderNode(child, level + 1)) : null}
+  useEffect(() => {
+    if (!active) return
+    function keys(e: KeyboardEvent) {
+      if (e.isComposing || busy) return
+      if (e.key === 'Escape') {
+        if (dialog || menu || picker) { setDialog(undefined); setMenu(undefined); setPicker(undefined); setMessage('') }
+        else if (graph) setGraph(false)
+        return
+      }
+      if (!(e.ctrlKey || e.metaKey) || dialog || picker || document.querySelector('.desk-search-dialog[open]')) return
+      const shortcuts: Record<string, () => void> = {
+        s: () => { if (note) void flush(note, notify) },
+        o: () => setPicker('open'), p: () => setPicker('commands'), n: () => create(),
+        e: () => setMode(mode === 'read' ? 'edit' : 'read'), g: () => setGraph(v => !v),
+        w: () => { if (graph) setGraph(false); else if (note) close(note) },
+        'shift+f': () => setSide('search'),
+      }
+      const action = shortcuts[(e.shiftKey ? 'shift+' : '') + e.key.toLowerCase()]
+      if (action) { e.preventDefault(); e.stopPropagation(); action() }
+    }
+    window.addEventListener('keydown', keys, true)
+    return () => window.removeEventListener('keydown', keys, true)
+  })
+
+  function links(label: string, paths: string[] = []) {
+    return <details open><summary>{label} <small>{paths.length}</small></summary>
+      {paths.map(path => <button key={path} title={path} onClick={() => void open(path)}>{index.linkName(path)}</button>)}
+      {!paths.length && <small>暂无链接</small>}
+    </details>
+  }
+
+  return (<div className="nb" ref={body} aria-busy={busy}>
+    <div className="nb-rail">
+      <Icon icon={Files} label="文件列表" selected={side === 'files'} run={() => setSide(side === 'files' ? '' : 'files')} />
+      <Icon icon={Search} label="全文搜索 Ctrl+Shift+F" selected={side === 'search'} run={() => setSide(side === 'search' ? '' : 'search')} />
+      <Icon icon={Hash} label="标签浏览" selected={side === 'tags'} run={() => setSide(side === 'tags' ? '' : 'tags')} />
+      <Icon icon={Network} label="关系图谱 Ctrl+G" selected={graph} run={() => setGraph(!graph)} />
+      <Icon icon={CalendarDays} label="今天的日记" run={daily} />
+      <Icon icon={SquareTerminal} label="命令面板 Ctrl+P" run={() => setPicker('commands')} />
+      <div className="nb-grow" />
+      <Icon icon={FolderOpen} label="打开笔记文件夹" run={chooseVault} />
+    </div>
+    {side && <aside className="nb-side" style={{ width }}>
+      <div className="nb-row">
+        <strong>{side === 'files' ? '文件' : side === 'search' ? '搜索' : '标签'}</strong>
+        <div className="nb-grow" />
+        <Icon icon={FilePlus2} label="新建笔记 Ctrl+N" run={() => create()} />
+        <Icon icon={FolderPlus} label="新建文件夹" run={() => create('folder')} />
+        <Icon icon={RefreshCw} label="刷新文件树" run={reload} />
       </div>
-    )
-  }
-
-  const leaveNotebook = () => {
-    if (canLeaveCurrent()) onBack()
-  }
-
-  return (
-    <div className="notebook-page" style={{ gridTemplateColumns: `${leftWidth}px 6px minmax(0, 1fr)` }}>
-      <aside className="note-sidebar">
-        <div className="note-sidebar-head">
-          <button className="note-icon-btn" title="返回" onClick={leaveNotebook} dangerouslySetInnerHTML={{ __html: ICON_BACK }} />
-          <strong title={vaultPath}>{vaultName}</strong>
-          <button className="note-icon-btn" title="打开笔记文件夹" onClick={() => void openNotebookFolder()} dangerouslySetInnerHTML={{ __html: ICON_NEW_FOLDER }} />
-          <button className="note-icon-btn" title="刷新文件树" onClick={() => void refreshNotebook()} dangerouslySetInnerHTML={{ __html: ICON_REFRESH }} />
-          <button className="note-icon-btn" title="内容搜索" onClick={() => setSearchOpen(value => !value)} dangerouslySetInnerHTML={{ __html: ICON_SEARCH }} />
+      {side === 'files' && vault && <Tree tree={vault.tree} expanded={expanded} folder={folder} path={doc}
+        menu={context} open={open} move={move} toggle={toggle} />}
+      {side === 'search' && <SearchPanel key={vault?.vault} open={open} />}
+      {side === 'tags' && <div className="nb-list">
+        {[...index.tags].sort((a, b) => b[1].length - a[1].length).map(([tag, paths]) => <details key={tag}>
+          <summary>#{tag} <small>{paths.length}</small></summary>
+          {paths.map(path => <button key={path} onClick={() => void open(path)}>{index.linkName(path)}</button>)}
+        </details>)}
+        {!index.tags.size && <small>在笔记中输入 #标签</small>}
+      </div>}
+      <button className="nb-vault" title={vault?.vault} onClick={chooseVault}>
+        <FolderOpen size={15} /><span>{vault?.name || '打开笔记库'}</span><small>{entries.length}</small>
+      </button>
+      <div className="nb-resize" onPointerDown={e => e.currentTarget.setPointerCapture(e.pointerId)}
+        onPointerMove={e => {
+          if (e.currentTarget.hasPointerCapture(e.pointerId))
+            setWidth(Math.max(165, Math.min(430, e.clientX - e.currentTarget.parentElement!.getBoundingClientRect().left)))
+        }} />
+    </aside>}
+    <section className="nb-center">
+      <div className="nb-bar">
+        <div className="nb-tabs">
+          {tabs.current.map(tab => <div key={tab.path} className="nb-tab" aria-current={tab === note && !graph}>
+            <button title={tab.path} onClick={() => void open(tab.path)}>{dirty(tab) ? '● ' : ''}{title(tab.path)}</button>
+            <button aria-label={'关闭 ' + tab.path} onClick={() => close(tab)}><X size={13} /></button>
+          </div>)}
+          {graph && <div className="nb-tab" aria-current="true"><button>关系图谱</button>
+            <button aria-label="关闭关系图谱" onClick={() => setGraph(false)}><X size={13} /></button></div>}
         </div>
-        <div className="note-create-row">
-          <input
-            value={newName}
-            onChange={event => setNewName(event.target.value)}
-            onKeyDown={event => { if (event.key === 'Enter') void createItem('file') }}
-            placeholder={selectedFolder ? `在 ${selectedFolder} 新建` : '新笔记名称'}
-          />
-          <button className="note-icon-btn" title="新建笔记" disabled={busy} onClick={() => void createItem('file')} dangerouslySetInnerHTML={{ __html: ICON_NEW_NOTE }} />
-          <button className="note-icon-btn" title="新建文件夹" disabled={busy} onClick={() => void createItem('folder')} dangerouslySetInnerHTML={{ __html: ICON_NEW_FOLDER }} />
-        </div>
-        {searchOpen ? (
-          <div className="note-search-panel">
-            <div className="note-search-row">
-              <input value={searchText} onChange={event => setSearchText(event.target.value)} onKeyDown={event => { if (event.key === 'Enter') void searchNotes() }} placeholder="搜索标题和内容" />
-              <button onClick={() => void searchNotes()}>搜索</button>
+        <Icon icon={Plus} label="快速切换 Ctrl+O" run={() => setPicker('open')} />
+        <div className="nb-grow" />
+        <Icon icon={PanelRight} label="大纲与链接" selected={right} run={() => setRight(!right)} />
+      </div>
+      {note?.error && <div className="nb-warning" role="alert">{note.error}
+        {note.conflict ? <>
+          <button onClick={() => { if (confirm('放弃此标签的修改并读取磁盘版本？')) void run(() => open(doc, true), false) }}>重新加载</button>
+          <button onClick={() => { if (confirm('确定覆盖磁盘上的外部修改？')) void flush(note, notify, true) }}>覆盖保存</button>
+        </> : <button onClick={() => void flush(note, notify)}>重试</button>}
+      </div>}
+      <Suspense fallback={<small>正在加载…</small>}>
+        {graph ? active && <Graph path={doc} incoming={index.incoming} outgoing={index.outgoing} select={open} /> :
+          note ? <>
+            <div className="nb-row nb-tools">
+              <button className="nb-path" title={doc} onClick={() => setPicker('open')}>{doc}</button>
+              <Icon icon={PenLine} label="编辑模式" selected={mode === 'edit'} run={() => setMode('edit')} />
+              <Icon icon={Columns2} label="分栏预览" selected={mode === 'split'} run={() => setMode('split')} />
+              <Icon icon={BookOpen} label="阅读模式 Ctrl+E" selected={mode === 'read'} run={() => setMode('read')} />
+              <Icon icon={Save} label="保存 Ctrl+S" run={() => void flush(note, notify)} />
             </div>
-            <div className="note-search-results">
-              {searchResults.map(item => (
-                <button key={item.path} onClick={() => void loadNote(item.path)}>
-                  <strong>{item.name}</strong>
-                  <span>{item.preview}</span>
-                </button>
-              ))}
-              {searchText && !searchResults.length ? <span className="note-search-empty">暂无结果</span> : null}
+            <div className="nb-panes" data-mode={mode}>
+              {mode !== 'read' && <Editor note={note} names={names} onLink={follow} onMessage={setMessage} onChange={change} viewRef={editor} />}
+              {mode !== 'edit' && <Reading key={doc} path={doc} text={snapshot} task={task} follow={follow} />}
             </div>
-          </div>
-        ) : null}
-        <div
-          className={`note-tree ${selectedFolder === '' ? 'root-selected' : ''}`}
-          onContextMenu={event => openContextMenu(event, null)}
-          onClick={event => { if (event.currentTarget === event.target) setSelectedFolder('') }}
-          onDragOver={event => event.preventDefault()}
-          onDrop={event => { event.preventDefault(); void moveToFolder(event.dataTransfer.getData('text/plain'), '') }}
-        >
-          {tree ? renderNode(tree) : <span>加载中...</span>}
-        </div>
-      </aside>
-      <div className="note-resizer" title="调整文件树宽度" onMouseDown={startResize} />
-
-      <section className="note-main">
-        <div className="note-tabbar">
-          <div className={`note-tab ${dirty ? 'is-dirty' : ''}`} title={document.path}>{document.path || '未选择笔记'}{dirty ? ' *' : ''}</div>
-          <div className="note-actions">
-            <button disabled={!document.path || busy || !dirty} onClick={() => void saveCurrent()}>{busy ? '处理中' : '保存'}</button>
-            <button disabled={!document.path || busy} onClick={() => void refreshNotebook()}>重新加载</button>
-          </div>
-        </div>
-        <div className="note-editor-shell">
-          {document.path ? (
-            <textarea
-              className="note-editor"
-              aria-label="笔记内容"
-              placeholder="输入笔记内容…"
-              spellCheck={false}
-              readOnly={busy}
-              value={document.content}
-              onChange={event => {
-                const content = event.currentTarget.value
-                setDocument(previous => ({ ...previous, content }))
-              }}
-            />
-          ) : (
-            <div className="note-empty-editor">选择左侧笔记，或新建一条笔记</div>
-          )}
-        </div>
-        <div className={`note-status ${dirty ? 'is-dirty' : ''}`}>
-          <span>{status}</span>
-          <span>{document.path ? `${dirty ? '未保存' : '已保存'} · ${document.encoding || 'UTF-8'}` : vaultPath}</span>
-        </div>
-      </section>
-      {contextMenu ? (
-        <div
-          className="note-context-menu"
-          style={{ left: contextMenu.x, top: contextMenu.y }}
-          onClick={event => event.stopPropagation()}
-        >
-          {contextMenu.node?.type === 'file' ? (
-            <button onClick={() => { void loadNote(contextMenu.node!.path); setContextMenu(null) }}>打开</button>
-          ) : null}
-          {!contextMenu.node || contextMenu.node.type === 'folder' ? (
-            <>
-              <button onClick={() => { setDialog({ kind: 'create', itemType: 'file', parent: contextMenu.node?.path || '', value: '' }); setContextMenu(null) }}>新建笔记</button>
-              <button onClick={() => { setDialog({ kind: 'create', itemType: 'folder', parent: contextMenu.node?.path || '', value: '' }); setContextMenu(null) }}>新建文件夹</button>
-            </>
-          ) : null}
-          {contextMenu.node ? (
-            <>
-              <div className="note-context-divider" />
-              <button onClick={() => { setDialog({ kind: 'rename', node: contextMenu.node!, value: contextMenu.node!.name }); setContextMenu(null) }}>重命名</button>
-              <button className="danger" onClick={() => { setDialog({ kind: 'delete', node: contextMenu.node! }); setContextMenu(null) }}>删除</button>
-            </>
-          ) : (
-            <>
-              <div className="note-context-divider" />
-              <button onClick={() => { void refreshNotebook(); setContextMenu(null) }}>刷新文件树</button>
-            </>
-          )}
-        </div>
-      ) : null}
-
+          </> : <div className="nb-empty">
+            <BookOpen size={38} /><h2>{vault?.name || '做题笔记'}</h2>
+            <button onClick={() => create()}>新建笔记 <kbd>Ctrl N</kbd></button>
+            <button onClick={() => setPicker('open')}>打开笔记 <kbd>Ctrl O</kbd></button>
+            <button onClick={chooseVault}>打开笔记文件夹</button>
+          </div>}
+      </Suspense>
+      <footer><span role="status" title={message}>{message || (busy ? '处理中…' : note ?
+        note.error ? '保存失败' : note.saving ? '保存中…' : dirty(note) ? '未保存' : '已保存' : '')}</span>
+        {note && !graph && <><span>{index.incoming.get(doc)?.length || 0} 个反向链接</span><span>{snapshot.length} 字符</span></>}
+      </footer>
+    </section>
+    {right && <aside className="nb-right">
+      <div className="nb-row"><List size={16} /><strong>大纲</strong><div className="nb-grow" />
+        <Icon icon={X} label="收起右侧栏" run={() => setRight(false)} />
+      </div>
+      <div className="nb-list">
+        {headings.map(h => <button key={h.offset} style={{ paddingLeft: 8 + (h.level - 1) * 11 }}
+          onClick={() => { setGraph(false); requestAnimationFrame(() => jump(h.offset, h.text)) }}>{h.text}</button>)}
+        {!headings.length && <small>暂无标题</small>}
+        {links('反向链接', index.incoming.get(doc))}
+        {links('出站链接', index.outgoing.get(doc))}
+        {!!metadata[doc]?.tags.length && <details open><summary>标签</summary>
+          {metadata[doc].tags.map(tag => <button key={tag} onClick={() => setSide('tags')}>#{tag}</button>)}
+        </details>}
+      </div>
+    </aside>}
+    {picker && <Picker label={picker === 'open' ? '快速切换笔记' : '查找命令'}
+      items={picker === 'open' ? entries.map(n => n.path) : Object.keys(commands)}
+      close={() => setPicker(undefined)} choose={value => {
+        setPicker(undefined)
+        if (picker === 'open') void open(value)
+        else commands[value]()
+      }} />}
+    {menu && <div className="nb-overlay nb-clickaway" onClick={() => setMenu(undefined)} onContextMenu={e => { e.preventDefault(); setMenu(undefined) }}>
+      <div className="note-context-menu" style={{ left: menu.x, top: menu.y }}>
+        {menu.node.type === 'file' ? <button onClick={() => void open(menu.node.path)}>打开</button> : <>
+          <button onClick={() => create('file', menu.node.path)}>新建笔记</button>
+          <button onClick={() => create('folder', menu.node.path)}>新建文件夹</button>
+        </>}
+        {menu.node.path && <>
+          <button onClick={() => setDialog({ kind: 'rename', node: menu.node, value: menu.node.name })}>重命名</button>
+          <button className="danger" onClick={() => setDialog({ kind: 'delete', node: menu.node })}>删除</button>
+        </>}
+      </div>
+    </div>}
       {dialog ? (
-        <div className="note-dialog-overlay" role="presentation" onMouseDown={() => { if (!busy) setDialog(null) }}>
+        <div className="note-dialog-overlay" role="presentation" onMouseDown={() => { if (!busy) setDialog(undefined) }}>
           <div className={`note-dialog ${dialog.kind === 'delete' ? 'is-danger' : ''}`} role="dialog" aria-modal="true" onMouseDown={event => event.stopPropagation()}>
             <div className="note-dialog-head">
               <div>
@@ -603,7 +517,7 @@ export default function NotebookWorkbench({ active, onBack }: Props) {
                       : dialog.itemType === 'folder' ? '新建文件夹' : '新建笔记'}
                 </h3>
               </div>
-              <button className="note-dialog-close" title="关闭" disabled={busy} onClick={() => setDialog(null)}>×</button>
+              <button className="note-dialog-close" title="关闭" disabled={busy} onClick={() => setDialog(undefined)}>×</button>
             </div>
 
             {dialog.kind === 'delete' ? (
@@ -611,9 +525,7 @@ export default function NotebookWorkbench({ active, onBack }: Props) {
                 <p>确定删除 <strong>{dialog.node.name}</strong>？</p>
                 <code>{dialog.node.path}</code>
                 {dialog.node.type === 'folder' ? <div className="note-dialog-warning">文件夹中的所有笔记和子文件夹都会一起删除，此操作无法撤销。</div> : null}
-                {(document.path === dialog.node.path || document.path.startsWith(`${dialog.node.path}/`)) && dirty
-                  ? <div className="note-dialog-warning">当前打开的笔记还有未保存修改，删除后这些修改会丢失。</div>
-                  : null}
+
               </div>
             ) : (
               <div className="note-dialog-field">
@@ -624,18 +536,19 @@ export default function NotebookWorkbench({ active, onBack }: Props) {
                   value={dialog.value}
                   placeholder={dialog.kind === 'create' && dialog.itemType === 'file' ? '例如：调查记录.v1' : '输入名称'}
                   onChange={event => setDialog({ ...dialog, value: event.target.value })}
-                  onKeyDown={event => { if (event.key === 'Enter') void submitDialog() }}
+                  onKeyDown={event => { if (!event.nativeEvent.isComposing && event.key === 'Enter') void submit() }}
                 />
-                {dialog.kind === 'create' && dialog.itemType === 'file' ? <p>默认扩展名为 .txt。</p> : null}
+                {dialog.kind === 'create' && dialog.itemType === 'file' ? <p>默认保存为 .md，也可指定 .txt 或 .markdown。</p> : null}
               </div>
             )}
 
+            {message && <p role="alert">{message}</p>}
             <div className="note-dialog-actions">
-              <button disabled={busy} onClick={() => setDialog(null)}>取消</button>
+              <button disabled={busy} onClick={() => setDialog(undefined)}>取消</button>
               <button
                 className={dialog.kind === 'delete' ? 'danger' : 'primary'}
                 disabled={busy || (dialog.kind !== 'delete' && !dialog.value.trim())}
-                onClick={() => void submitDialog()}
+                onClick={() => void submit()}
               >{busy ? '处理中...' : dialog.kind === 'delete' ? '确认删除' : dialog.kind === 'rename' ? '保存名称' : '创建'}</button>
             </div>
           </div>

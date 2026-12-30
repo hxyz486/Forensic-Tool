@@ -1,4 +1,4 @@
-import { lazy } from 'react'
+import { lazy, memo } from 'react'
 import type { ToolId } from './catalog'
 
 const CoordinateLocator = lazy(() => import('../pages/CoordinateLocator'))
@@ -12,7 +12,7 @@ const Chat = lazy(() => import('../pages/HXY_Chat'))
 const GlobalSearch = lazy(() => import('../pages/GlobalSearch'))
 const MCP = lazy(() => import('../pages/MCPService'))
 
-export default function ExistingTool({ id, active, onBack, theme }: { id: ToolId; active: boolean; onBack: () => void; theme: 'light' | 'dark' }) {
+function ExistingTool({ id, active, onBack, theme }: { id: ToolId; active: boolean; onBack: () => void; theme: 'light' | 'dark' }) {
   switch (id) {
     case 'coordinates': return <CoordinateLocator onBack={onBack} />
     case 'zero-width': return <ZeroWidthStego onBack={onBack} />
@@ -35,3 +35,5 @@ export default function ExistingTool({ id, active, onBack, theme }: { id: ToolId
     default: return null
   }
 }
+
+export default memo(ExistingTool)

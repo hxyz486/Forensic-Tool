@@ -1,4 +1,5 @@
-﻿import json
+﻿import io
+import json
 import atexit
 import hashlib
 import ipaddress
@@ -9,6 +10,7 @@ import random
 import re
 import shutil
 import socket
+import stat as file_stat
 import subprocess
 import sys
 import tempfile
@@ -20,7 +22,10 @@ import urllib.request
 import uuid
 import webbrowser
 import zlib
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone, tzinfo
+from functools import lru_cache
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
 from zoneinfo import ZoneInfo
@@ -33,6 +38,7 @@ from pydantic import BaseModel
 from PIL import Image, ImageChops, ImageOps, ImageSequence
 import numpy as np
 
+from backend.app.lsb import extract_bytes as _extract_lsb_bytes, normalize_channels, plane_png
 from backend.app.offline_translate_process import IsolatedTranslateEngine
 from backend.app.smart_jigsaw import restore_tiles
 from backend.app.translation_document import MAX_DOCUMENT_CHARS, is_plist_document, validate_translation_input
@@ -205,8 +211,8 @@ EXIF_LABELS = {
 }
 app = FastAPI(
     title="HXY 工具箱",
-    version="1.0.0",
-    description="源码 https://github.com/hxyz486/Forensic-Tool/tree/v1.0.0",
+    version="1.1.0",
+    description="源码 https://github.com/hxyz486/Forensic-Tool/tree/v1.1.0",
     license_info={"name": "AGPL-3.0-only", "identifier": "AGPL-3.0-only"},
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -216,6 +222,7 @@ _tasks: Dict[str, Dict[str, Any]] = {}
 _latest_task_by_kind: Dict[str, str] = {}
 _disk_mounts: List[Dict[str, Any]] = []
 _chat_processes: Dict[str, subprocess.Popen] = {}
+_everything_process: Optional[subprocess.Popen] = None
 _legacy_cancel = False
 _rapidocr_engine: Any = None
 _rapidocr_lock = threading.Lock()
@@ -267,33 +274,36 @@ def _notebook_rel(path: Path) -> str:
 
 
 def _notebook_tree(path: Path, root: Optional[Path] = None) -> Dict[str, Any]:
-    root = (root or _ensure_notebook_ready()).resolve()
-    children: List[Dict[str, Any]] = []
-    if path.is_dir():
+    root = root or _ensure_notebook_ready()
+
+    def visit(folder: Path, relative: str, modified: int) -> Dict[str, Any]:
+        children = []
         try:
-            entries = sorted(path.iterdir(), key=lambda item: (not item.is_dir(), item.name.casefold()))
+            with os.scandir(folder) as entries:
+                for entry in entries:
+                    try:
+                        is_dir = entry.is_dir(follow_symlinks=False)
+                        if not is_dir and os.path.splitext(entry.name)[1].lower() not in NOTEBOOK_TEXT_SUFFIXES:
+                            continue
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    # Do not descend through symlinks or Windows junctions.
+                    if file_stat.S_ISLNK(info.st_mode) or getattr(info, "st_reparse_tag", 0) == getattr(file_stat, "IO_REPARSE_TAG_MOUNT_POINT", -1):
+                        continue
+                    child = f"{relative}/{entry.name}" if relative else entry.name
+                    if is_dir:
+                        children.append(visit(Path(entry.path), child, info.st_mtime_ns))
+                    elif file_stat.S_ISREG(info.st_mode):
+                        children.append({"name": entry.name, "path": child, "type": "file", "children": [],
+                                         "modified_ns": info.st_mtime_ns, "size": info.st_size})
         except OSError:
-            entries = []
-        children = [
-            _notebook_tree(item, root)
-            for item in entries
-            if not item.is_symlink() and (item.is_dir() or item.suffix.lower() in NOTEBOOK_TEXT_SUFFIXES)
-        ]
-    try:
-        stat = path.stat()
-        modified_ns = stat.st_mtime_ns
-        size = stat.st_size if path.is_file() else 0
-    except OSError:
-        modified_ns = 0
-        size = 0
-    return {
-        "name": path.name,
-        "path": "" if path.resolve() == root else path.resolve().relative_to(root).as_posix(),
-        "type": "folder" if path.is_dir() else "file",
-        "children": children,
-        "modified_ns": modified_ns,
-        "size": size,
-    }
+            pass
+        children.sort(key=lambda item: (item["type"] != "folder", item["name"].casefold()))
+        return {"name": folder.name, "path": relative, "type": "folder", "children": children,
+                "modified_ns": modified, "size": 0}
+
+    return visit(path, "" if path == root else path.relative_to(root).as_posix(), path.stat().st_mtime_ns)
 
 
 def _read_notebook_text(path: Path) -> tuple[str, str]:
@@ -307,6 +317,48 @@ def _read_notebook_text(path: Path) -> tuple[str, str]:
         except UnicodeDecodeError:
             continue
     return payload.decode("utf-8", errors="replace"), "utf-8-replace"
+
+
+def _note_files(root: Path):
+    pending = [_notebook_tree(root, root)]
+    while pending:
+        node = pending.pop()
+        if node["type"] == "folder":
+            pending.extend(reversed(node["children"]))
+        else:
+            yield node
+
+
+def _note_metadata(text: str):
+    links, tags = {}, {}
+    fence = ""
+    for line in text.splitlines():
+        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
+        if marker:
+            if not fence:
+                fence = marker[1]
+            elif marker[1].startswith(fence):
+                fence = ""
+            continue
+        if fence:
+            continue
+        line = re.sub(r"`[^`]*`", " ", line)
+        for match in re.finditer(r"(?<!\\)\[\[([^\[\]|#\n]+)(?:[|#][^\]\n]*)?\]\]", line):
+            target = match[1].strip()
+            if target and not target.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
+                links[target] = None
+        for match in re.finditer(r"(?<![\w/])#([\w/-]+)", line):
+            if not match[1].isdigit():
+                tags[match[1]] = None
+    return {"links": list(links), "tags": list(tags)}
+
+
+@lru_cache(maxsize=8192)
+def _indexed_note(path: Path, modified_ns: int, size: int):
+    return _note_metadata(_read_notebook_text(path)[0])
+
+
+_NOTE_SAVE_LOCK = threading.Lock()
 
 
 def _notebook_clean_name(name: str, default_suffix: str = "") -> str:
@@ -675,12 +727,12 @@ def _decode_bytes_preview(payload: bytes) -> Dict[str, Any]:
     used_encoding = "utf-8"
     for encoding in ("utf-8", "gbk", "latin-1"):
         try:
-            text = payload.decode(encoding, errors="replace")
+            text = payload[:16000].decode(encoding, errors="replace")
             used_encoding = encoding
             break
         except Exception:
             continue
-    printable = "".join(ch if ch in "\n\r\t" or ord(ch) >= 32 else "." for ch in text)
+    printable = "".join(ch if ch in "\n\r\t" or ord(ch) >= 32 else "." for ch in text[:4000])
     return {
         "bytes": len(payload),
         "encoding": used_encoding,
@@ -689,39 +741,8 @@ def _decode_bytes_preview(payload: bytes) -> Dict[str, Any]:
     }
 
 
-def _extract_lsb_bytes(image_path: str, channels: str, bit: int, max_bytes: int, reverse: bool = False) -> bytes:
-    channel_map = {"r": 0, "g": 1, "b": 2, "a": 3}
-    channel_indices = [channel_map[ch] for ch in channels.lower() if ch in channel_map]
-    if not channel_indices:
-        raise HTTPException(400, "通道至少选择 r/g/b/a 中的一个")
-    bit = max(0, min(7, int(bit)))
-    max_bytes = max(1, min(int(max_bytes), 50 * 1024 * 1024))
-    bits: List[int] = []
-    with Image.open(image_path) as img:
-        rgba = img.convert("RGBA")
-        pixels = list(rgba.getdata()) if reverse else rgba.getdata()
-        pixel_iter = reversed(pixels) if reverse else pixels
-        for pixel in pixel_iter:
-            for index in channel_indices:
-                bits.append((pixel[index] >> bit) & 1)
-                if len(bits) >= max_bytes * 8:
-                    break
-            if len(bits) >= max_bytes * 8:
-                break
-    output = bytearray()
-    for offset in range(0, len(bits) - 7, 8):
-        value = 0
-        for current in bits[offset:offset + 8]:
-            value = (value << 1) | current
-        output.append(value)
-    return bytes(output)
-
-
 def _render_lsb_plane_preview(image_path: str, channels: str, bit: int, order: str = "lsb") -> str:
-    channel_map = {"r": 0, "g": 1, "b": 2, "a": 3}
-    normalized_channels = "".join(ch for ch in channels.lower() if ch in channel_map)
-    if not normalized_channels:
-        raise HTTPException(400, "通道至少选择 r/g/b/a 中的一个")
+    normalized_channels = normalize_channels(channels)
     display_bit = max(0, min(7, int(bit)))
     effective_bit = 7 - display_bit if order.lower() == "msb" else display_bit
     source = Path(image_path)
@@ -733,21 +754,13 @@ def _render_lsb_plane_preview(image_path: str, channels: str, bit: int, order: s
     if output.exists():
         return str(output)
 
-    with Image.open(image_path) as img:
-        rgba = img.convert("RGBA")
-        width, height = rgba.size
-        if set(normalized_channels) >= {"r", "g", "b"}:
-            preview = Image.new("RGB", (width, height))
-            preview.putdata([
-                tuple(255 if ((pixel[index] >> effective_bit) & 1) else 0 for index in (0, 1, 2))
-                for pixel in rgba.getdata()
-            ])
-        else:
-            index = channel_map[normalized_channels[0]]
-            preview = Image.new("L", (width, height))
-            preview.putdata([255 if ((pixel[index] >> effective_bit) & 1) else 0 for pixel in rgba.getdata()])
-            preview = preview.convert("RGB")
-        preview.save(output, format="PNG")
+    payload = plane_png(image_path, normalized_channels, display_bit, order)
+    temporary = output.with_name(f"{uuid.uuid4().hex}.tmp")
+    try:
+        temporary.write_bytes(payload)
+        temporary.replace(output)
+    finally:
+        temporary.unlink(missing_ok=True)
     return str(output)
 
 
@@ -832,7 +845,8 @@ def _inspect_png_dimensions(image_path: str, data: bytes) -> Dict[str, Any]:
     compression = data[26]
     filter_method = data[27]
     interlace = data[28]
-    idat = bytearray()
+    idat = []
+    view = memoryview(data)
     pos = 8
     chunk_count = 0
     while pos + 8 <= len(data):
@@ -844,7 +858,7 @@ def _inspect_png_dimensions(image_path: str, data: bytes) -> Dict[str, Any]:
             break
         chunk_count += 1
         if chunk_type == b"IDAT":
-            idat.extend(data[chunk_data_start:chunk_data_end])
+            idat.append(view[chunk_data_start:chunk_data_end])
         pos = chunk_data_end + 4
         if chunk_type == b"IEND":
             break
@@ -856,7 +870,7 @@ def _inspect_png_dimensions(image_path: str, data: bytes) -> Dict[str, Any]:
         "compression": compression,
         "filter_method": filter_method,
         "interlace": interlace,
-        "idat_bytes": len(idat),
+        "idat_bytes": sum(map(len, idat)),
         "chunk_count": chunk_count,
     }
     result: Dict[str, Any] = {
@@ -886,8 +900,17 @@ def _inspect_png_dimensions(image_path: str, data: bytes) -> Dict[str, Any]:
     expected_raw_bytes = header["height"] * (row_bytes + 1)
     png_info["expected_decompressed_bytes"] = expected_raw_bytes
     try:
-        raw = zlib.decompress(bytes(idat))
-        raw_len = len(raw)
+        # Count scanline bytes without retaining the full decompressed image.
+        decoder = zlib.decompressobj()
+        raw_len = 0
+        for chunk in idat:
+            for offset in range(0, len(chunk), 65536):
+                pending = chunk[offset:offset + 65536]
+                while pending and not decoder.eof:
+                    raw_len += len(decoder.decompress(pending, 1024 * 1024))
+                    pending = decoder.unconsumed_tail
+        if not decoder.eof:
+            raise zlib.error("incomplete or truncated stream")
         png_info["decompressed_bytes"] = raw_len
         png_info["matches_header_data"] = raw_len == expected_raw_bytes
     except Exception as exc:
@@ -973,6 +996,18 @@ def _image_dimensions_inspection(image_path: str) -> Dict[str, Any]:
 
 
 def _image_header_dimensions(image_path: str) -> Dict[str, Any]:
+    # Repair needs only the dimensions for its before/after summary.
+    # Keep full pixel and IDAT validation in the separate inspection endpoint.
+    with open(image_path, "rb") as source:
+        header = source.read(33)
+        if len(header) == 33 and header.startswith(b"\x89PNG\r\n\x1a\n") and header[12:16] == b"IHDR":
+            return {"format": "PNG", "source": "header",
+                    "width": int.from_bytes(header[16:20], "big"),
+                    "height": int.from_bytes(header[20:24], "big")}
+        if header.startswith(b"\xff\xd8"):
+            jpeg = _jpeg_header_dimensions_from_data(header + source.read(65536))
+            if jpeg:
+                return {key: jpeg[key] for key in ("format", "width", "height", "source")}
     info = _image_dimensions_inspection(image_path)
     return {
         "format": info.get("format"),
@@ -983,15 +1018,22 @@ def _image_header_dimensions(image_path: str) -> Dict[str, Any]:
 
 
 def _patch_png_dimensions(input_path: str, output_path: str, width: int, height: int) -> str:
-    data = bytearray(Path(input_path).read_bytes())
-    if not data.startswith(b"\x89PNG\r\n\x1a\n") or len(data) < 33 or data[12:16] != b"IHDR":
-        raise HTTPException(400, "这不是标准 PNG，无法直接修复 IHDR 宽高")
-    data[16:20] = int(width).to_bytes(4, "big")
-    data[20:24] = int(height).to_bytes(4, "big")
-    crc = zlib.crc32(b"IHDR" + data[16:29]) & 0xFFFFFFFF
-    data[29:33] = crc.to_bytes(4, "big")
-    Path(output_path).parent.mkdir(parents=True, exist_ok=True)
-    Path(output_path).write_bytes(data)
+    destination = Path(output_path)
+    with open(input_path, "rb") as source:
+        header = bytearray(source.read(33))
+        if not header.startswith(b"\x89PNG\r\n\x1a\n") or len(header) < 33 or header[12:16] != b"IHDR":
+            raise HTTPException(400, "这不是标准 PNG，无法直接修复 IHDR 宽高")
+        header[16:20] = int(width).to_bytes(4, "big")
+        header[20:24] = int(height).to_bytes(4, "big")
+        header[29:33] = (zlib.crc32(header[12:29]) & 0xFFFFFFFF).to_bytes(4, "big")
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        if destination.exists() and destination.samefile(input_path):
+            with destination.open("r+b") as out:
+                out.write(header)
+        else:
+            with destination.open("wb") as out:
+                out.write(header)
+                shutil.copyfileobj(source, out, length=1024 * 1024)
     return "png_ihdr"
 
 
@@ -1098,13 +1140,12 @@ def _image_to_rgb_array(path: str) -> np.ndarray:
         raise HTTPException(400, f"图片不存在：{path}")
     with Image.open(path) as image:
         image = ImageOps.exif_transpose(image).convert("RGB")
-        return np.asarray(image, dtype=np.float64)
+        return np.asarray(image, dtype=np.uint8)
 
 
 def _save_rgb_array(array: np.ndarray, output_path: Path):
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    safe = np.clip(np.real(array), 0, 255).astype(np.uint8)
-    Image.fromarray(safe, mode="RGB").save(output_path)
+    Image.fromarray(array).save(output_path, compress_level=1)
 
 
 def _blind_watermark_output_path(output: str, default_name: str) -> Path:
@@ -1125,19 +1166,24 @@ def _blind_watermark_encode(req) -> Dict[str, Any]:
     if watermark.shape[0] >= carrier_height or watermark.shape[1] >= width:
         raise HTTPException(400, "水印图过大：高度需小于原图一半，宽度需小于原图宽度")
 
-    hidden = np.zeros((carrier_height, width, channels), dtype=np.float64)
-    hidden_plain = np.zeros_like(hidden)
-    hidden_plain[:watermark.shape[0], :watermark.shape[1], :channels] = watermark[:, :, :channels]
+    hidden_plain = np.zeros_like(base[:carrier_height])
+    hidden_plain[:watermark.shape[0], :watermark.shape[1]] = watermark
     row_order, col_order = _blind_watermark_shuffle(carrier_height, width, req.seed, req.old_seed)
-    hidden = hidden_plain[np.ix_(row_order, col_order)]
-
     repeated = np.zeros_like(base)
-    repeated[:carrier_height, :, :] = hidden
-    for row in range(carrier_height):
-        repeated[height - row - 1, width - 1::-1, :] = hidden[row, :, :]
+    repeated[:carrier_height] = hidden_plain[np.ix_(row_order, col_order)]
+    repeated[-carrier_height:] = repeated[:carrier_height][::-1, ::-1]
+    del hidden_plain
 
     alpha = max(0.01, float(req.alpha or 3.0))
-    encoded = np.real(np.fft.ifft2(np.fft.fft2(base) + alpha * repeated))
+    # The original FFT acts on the last two axes (width, RGB). Rows are
+    # independent, so bound complex temporaries without changing the transform.
+    encoded = np.empty_like(base)
+    batch = max(1, 262144 // width)
+    for start in range(0, height, batch):
+        rows = slice(start, start + batch)
+        spectrum = np.fft.fft2(base[rows].astype(np.float64))
+        spectrum += alpha * repeated[rows]
+        encoded[rows] = np.clip(np.fft.ifft2(spectrum).real, 0, 255)
     output_path = _blind_watermark_output_path(req.output_path, "blind_watermark_encoded.png")
     _save_rgb_array(encoded, output_path)
     return {
@@ -1164,13 +1210,15 @@ def _blind_watermark_decode(req) -> Dict[str, Any]:
     carrier_height = int(height * 0.5)
     row_order, col_order = _blind_watermark_shuffle(carrier_height, width, req.seed, req.old_seed)
     alpha = max(0.01, float(req.alpha or 3.0))
-    repeated = np.real((np.fft.fft2(encoded) - np.fft.fft2(base)) / alpha)
-
-    watermark = np.zeros_like(repeated)
-    for row in range(carrier_height):
-        watermark[row_order[row], col_order, :] = np.clip(repeated[row, :, :], 0, 255)
-    for row in range(carrier_height):
-        watermark[height - row - 1, width - 1::-1, :] = watermark[row, :, :]
+    watermark = np.zeros_like(base)
+    batch = max(1, 262144 // width)
+    for start in range(0, carrier_height, batch):
+        rows = slice(start, min(start + batch, carrier_height))
+        spectrum = np.fft.fft2(encoded[rows].astype(np.float64))
+        spectrum -= np.fft.fft2(base[rows].astype(np.float64))
+        watermark[np.ix_(row_order[rows], col_order)] = np.clip((spectrum / alpha).real, 0, 255)
+    if carrier_height:
+        watermark[-carrier_height:] = watermark[:carrier_height][::-1, ::-1]
 
     crop_width = max(0, int(req.watermark_width or 0))
     crop_height = max(0, int(req.watermark_height or 0))
@@ -1192,54 +1240,45 @@ def _blind_watermark_decode(req) -> Dict[str, Any]:
     }
 
 
-def _dual_rgb_arrays(image_a: Image.Image, image_b: Image.Image) -> tuple[np.ndarray, np.ndarray]:
-    image_b_fit = _fit_second_image(image_a, image_b)
-    arr_a = np.asarray(image_a.convert("RGB"), dtype=np.uint8)
-    arr_b = np.asarray(image_b_fit.convert("RGB"), dtype=np.uint8)
-    return arr_a, arr_b
-
-
-def _image_from_rgb_array(array: np.ndarray) -> Image.Image:
-    return Image.fromarray(np.clip(array, 0, 255).astype(np.uint8), mode="RGB").convert("RGBA")
-
-
 def _dual_bitwise_or_interleave(req, image_a: Image.Image, image_b: Image.Image, mode: str) -> tuple[Image.Image, str]:
-    arr_a, arr_b = _dual_rgb_arrays(image_a, image_b)
+    image_b = _fit_second_image(image_a, image_b)
     step = max(1, min(int(req.interleave_size or 1), 512))
-    if mode == "bit-xor":
-        return _image_from_rgb_array(np.bitwise_xor(arr_a, arr_b)), "按位异或：第二张图缩放到第一张图尺寸后做 RGB XOR。"
-    if mode == "bit-and":
-        return _image_from_rgb_array(np.bitwise_and(arr_a, arr_b)), "按位与：第二张图缩放到第一张图尺寸后做 RGB AND。"
-    if mode == "bit-or":
-        return _image_from_rgb_array(np.bitwise_or(arr_a, arr_b)), "按位或：第二张图缩放到第一张图尺寸后做 RGB OR。"
     if mode == "bit-add":
-        return _image_from_rgb_array(np.clip(arr_a.astype(np.int16) + arr_b.astype(np.int16), 0, 255)), "饱和相加：两图 RGB 相加并截断到 255。"
-    if mode == "bit-subtract":
-        return _image_from_rgb_array(np.abs(arr_a.astype(np.int16) - arr_b.astype(np.int16))), "绝对相减：输出两图 RGB 绝对差值。"
-    if mode == "channel-mix":
-        mixed = np.zeros_like(arr_a)
-        mixed[:, :, 0] = arr_a[:, :, 0]
-        mixed[:, :, 1] = arr_b[:, :, 1]
-        mixed[:, :, 2] = arr_b[:, :, 2]
-        return _image_from_rgb_array(mixed), "通道混合：R 通道取图片 A，G/B 通道取图片 B。"
-
-    mixed = arr_a.copy()
-    if mode == "interleave-row":
-        for row in range(0, arr_a.shape[0], step * 2):
-            mixed[row + step:row + step * 2, :, :] = arr_b[row + step:row + step * 2, :, :]
-        note = f"行交错：每 {step} 行在图片 A/B 之间交替。"
-    elif mode == "interleave-column":
-        for col in range(0, arr_a.shape[1], step * 2):
-            mixed[:, col + step:col + step * 2, :] = arr_b[:, col + step:col + step * 2, :]
-        note = f"列交错：每 {step} 列在图片 A/B 之间交替。"
-    elif mode == "interleave-checker":
-        rows, cols = np.indices(arr_a.shape[:2])
-        mask = ((rows // step) + (cols // step)) % 2 == 1
-        mixed[mask] = arr_b[mask]
-        note = f"棋盘交错：以 {step} 像素块在图片 A/B 之间交替。"
+        canvas = ImageChops.add(image_a, image_b)
+        note = "饱和相加：两图 RGB 相加并截断到 255。"
+    elif mode == "bit-subtract":
+        canvas = ImageChops.difference(image_a, image_b)
+        note = "绝对相减：输出两图 RGB 绝对差值。"
+    elif mode == "channel-mix":
+        canvas = Image.merge("RGB", (image_a.getchannel(0), image_b.getchannel(1), image_b.getchannel(2))).convert("RGBA")
+        note = "通道混合：R 通道取图片 A，G/B 通道取图片 B。"
     else:
-        raise HTTPException(400, "未知双图组合模式")
-    return _image_from_rgb_array(mixed), note
+        ops = {"bit-xor": (np.bitwise_xor, "按位异或", "XOR"),
+               "bit-and": (np.bitwise_and, "按位与", "AND"),
+               "bit-or": (np.bitwise_or, "按位或", "OR")}
+        a, b = np.asarray(image_a), np.asarray(image_b)
+        if mode in ops:
+            op, label, symbol = ops[mode]
+            mixed = op(a, b)
+            note = f"{label}：第二张图缩放到第一张图尺寸后做 RGB {symbol}。"
+        else:
+            # Broadcast alternating stripes, avoiding two full int64 coordinate grids.
+            rows = ((np.arange(image_a.height) // step) % 2 == 1)[:, None]
+            cols = ((np.arange(image_a.width) // step) % 2 == 1)[None, :]
+            if mode == "interleave-row":
+                mask, note = rows, f"行交错：每 {step} 行在图片 A/B 之间交替。"
+            elif mode == "interleave-column":
+                mask, note = cols, f"列交错：每 {step} 列在图片 A/B 之间交替。"
+            elif mode == "interleave-checker":
+                mask, note = rows ^ cols, f"棋盘交错：以 {step} 像素块在图片 A/B 之间交替。"
+            else:
+                raise HTTPException(400, "未知双图组合模式")
+            mixed = np.where(mask, b.view(np.uint32)[..., 0], a.view(np.uint32)[..., 0])
+            mixed = mixed.view(np.uint8).reshape(a.shape)
+        mixed[:, :, 3] = 255
+        return Image.fromarray(mixed), note
+    canvas.putalpha(255)
+    return canvas, note
 
 
 def _looks_like_fve_sector(sector: bytes) -> bool:
@@ -1602,6 +1641,7 @@ def _everything_probe() -> Dict[str, Any]:
 
 
 def _ensure_everything_running(wait_seconds: float = 8) -> Dict[str, Any]:
+    global _everything_process
     exe = _find_everything_exe()
     if not exe:
         raise RuntimeError("未检测到 Everything.exe，请检查 toolbox/everything")
@@ -1615,7 +1655,7 @@ def _ensure_everything_running(wait_seconds: float = 8) -> Dict[str, Any]:
         if probe.get("ready"):
             return probe
 
-    subprocess.Popen(
+    _everything_process = subprocess.Popen(
         [
             str(exe),
             "-instance",
@@ -1653,7 +1693,7 @@ def _everything_total_count() -> int:
         return 0
 
 
-def _everything_index_stats(ensure: bool = False) -> Dict[str, Any]:
+def _everything_index_stats(ensure: bool = False, probe: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     error = ""
     if ensure:
         try:
@@ -1661,7 +1701,7 @@ def _everything_index_stats(ensure: bool = False) -> Dict[str, Any]:
         except Exception as exc:
             probe = _everything_probe()
             error = str(exc)
-    else:
+    elif probe is None:
         probe = _everything_probe()
     ready = bool(probe.get("ready"))
     total = _everything_total_count() if ready else 0
@@ -1737,11 +1777,10 @@ def _everything_item_from_path(path_text: str, roots: List[Path], root_raw: str)
         return None
     path = Path(text)
     try:
-        is_dir = path.is_dir()
-        is_file = path.is_file()
-        if not is_dir and not is_file:
-            return None
         stat = path.stat()
+        is_dir = file_stat.S_ISDIR(stat.st_mode)
+        if not is_dir and not file_stat.S_ISREG(stat.st_mode):
+            return None
     except (OSError, PermissionError):
         return None
     size = 0 if is_dir else int(stat.st_size)
@@ -1844,9 +1883,7 @@ def _everything_file_search(req) -> Optional[Dict[str, Any]]:
         if len(results) >= max_results:
             break
     elapsed_ms = int((time.perf_counter() - start) * 1000)
-    index = _everything_index_stats()
-    if probe.get("version") and not index.get("version"):
-        index["version"] = probe["version"]
+    index = _everything_index_stats(probe=probe)
     status = "empty-index" if len(lines) == 0 and int(index.get("total") or 0) <= 0 else "completed"
     return {
         "status": status,
@@ -2807,10 +2844,18 @@ async def mcp_http_endpoint(request: Request):
 
 @app.on_event("shutdown")
 def shutdown_cleanup():
-    try:
-        _cleanup_runtime_resources_sync()
-    except Exception:
-        pass
+    # Both ASGI shutdown and atexit run this hook. Imports and unused tools
+    # must not launch external CLIs, enumerate disks or stop another session.
+    global _everything_process
+    process, _everything_process = _everything_process, None
+    if process is not None and process.poll() is None:
+        _stop_everything_instance()
+    _stop_chat_services()
+    while _disk_mounts:
+        entry = _disk_mounts.pop()
+        device = entry.get("device_path")
+        if device:
+            _dismount_aim_device(device)
 
 
 atexit.register(shutdown_cleanup)
@@ -2846,7 +2891,7 @@ def get_tools(category: str = ""):
         {"id": 15, "name": "双图组合", "desc": "两张图片左右/上下拼接、透明叠加或差异对比，输出组合图。", "icon": "image", "tag": "工具箱", "category": "cat-a"},
         {"id": 16, "name": "GIF 动图分解", "desc": "把 GIF 按帧导出为 PNG/WebP/JPG，并生成帧清单报告。", "icon": "image", "tag": "工具箱", "category": "cat-a"},
         {"id": 5, "name": "AIM 镜像挂载", "desc": "调用内置 Arsenal Image Mounter 挂载 E01、RAW、VMDK、VHDX 等镜像。", "icon": "disk", "tag": "磁盘与文件系统", "category": "cat-d"},
-        {"id": 6, "name": "做题笔记", "desc": "浏览、搜索和编辑本地纯文本笔记。", "icon": "notebook", "tag": "笔记", "category": "cat-f"},
+        {"id": 6, "name": "做题笔记", "desc": "本地 Markdown 笔记、双向链接和关系图谱。", "icon": "notebook", "tag": "笔记", "category": "cat-f"},
         {"id": 7, "name": "群聊", "desc": "内置 WebSocket 群聊服务，适合局域网多人实时文字交流。", "icon": "chat", "tag": "HXY_Chat", "category": "cat-g"},
         {"id": 8, "name": "单聊", "desc": "内置 WebRTC 单聊工具，通过本地信令服务建立点对点会话。", "icon": "message", "tag": "HXY_Chat", "category": "cat-g"},
         {"id": 22, "name": "MCP 服务", "desc": "自动生成 Codex、Cline、Claude Desktop 可复制的 MCP 配置，并提供 HXY 工具调用桥接说明。", "icon": "plug", "tag": "AI", "category": "cat-ai"},
@@ -3058,7 +3103,7 @@ def notebook_status():
         "root": str(NOTEBOOK_ROOT),
         "vault": str(root),
         "name": root.name,
-        "editor": "plain-text",
+        "editor": "markdown",
         "message": "做题笔记已就绪",
     }
 
@@ -3102,6 +3147,50 @@ def notebook_read(path: str = ""):
     }
 
 
+@app.get("/api/notebook/index")
+def notebook_index():
+    root = _ensure_notebook_ready()
+    notes = {}
+    for node in _note_files(root):
+        try:
+            notes[node["path"]] = _indexed_note(root / node["path"], node["modified_ns"], node["size"])
+        except (HTTPException, OSError):
+            continue
+    return notes
+
+
+@app.get("/api/notebook/image")
+def notebook_image(path: str):
+    if Path(path).drive or path.startswith(("/", "\\")) or ":" in path:
+        raise HTTPException(400, "仅支持库内相对路径")
+    target = _notebook_path(path)
+    if not target.is_file() or target.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
+        raise HTTPException(404, "找不到图片")
+    return FileResponse(target, headers={"X-Content-Type-Options": "nosniff"})
+
+
+@app.post("/api/notebook/paste")
+async def notebook_paste(request: Request, parent: str = ""):
+    directory = _notebook_path(parent)
+    if not directory.is_dir():
+        raise HTTPException(404, "笔记目录不存在")
+    payload = bytearray()
+    async for chunk in request.stream():
+        if len(payload) + len(chunk) > 20 * 1024 * 1024:
+            raise HTTPException(413, "粘贴图片不能超过 20 MB")
+        payload.extend(chunk)
+    try:
+        with Image.open(io.BytesIO(payload), formats=["PNG", "JPEG", "GIF", "WEBP"]) as image:
+            suffix = image.format.lower()
+            image.verify()
+    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
+        raise HTTPException(400, "无效的图片") from exc
+    target = directory / f"image-{uuid.uuid4().hex}.{suffix}"
+    with target.open("xb") as output:
+        output.write(payload)
+    return {"name": target.name}
+
+
 @app.get("/api/notebook/search")
 def notebook_search(q: str = ""):
     root = _ensure_notebook_ready()
@@ -3109,17 +3198,21 @@ def notebook_search(q: str = ""):
     if not keyword:
         return {"query": q, "results": []}
     results = []
-    for path in root.rglob("*"):
-        if not path.is_file() or path.suffix.lower() not in NOTEBOOK_TEXT_SUFFIXES:
+    for node in _note_files(root):
+        path = root / node["path"]
+        try:
+            text, _encoding = _read_notebook_text(path)
+        except HTTPException:
             continue
-        text, _encoding = _read_notebook_text(path)
         haystack = f"{path.name}\n{text}".lower()
         if keyword not in haystack:
             continue
         lines = text.splitlines()
         hit_line = next((line.strip() for line in lines if keyword in line.lower()), path.name)
-        results.append({"path": _notebook_rel(path), "name": path.name, "preview": hit_line[:120]})
-    return {"query": q, "results": results[:100]}
+        results.append({"path": node["path"], "name": path.name, "preview": hit_line[:120]})
+        if len(results) == 100:
+            break
+    return {"query": q, "results": results}
 
 
 @app.post("/api/notebook/save")
@@ -3129,25 +3222,30 @@ def notebook_save(data: NotebookSaveRequest):
         raise HTTPException(400, "只允许保存笔记文本文件")
     if not target.is_file():
         raise HTTPException(404, "笔记文件不存在")
-    current_modified_ns = target.stat().st_mtime_ns
-    if data.expected_modified_ns and current_modified_ns != data.expected_modified_ns and not data.force:
-        raise HTTPException(409, "文件已被其他程序修改，请重新加载后再保存，或确认覆盖")
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(data.content, encoding="utf-8")
-    stat = target.stat()
+    with _NOTE_SAVE_LOCK:
+        temporary = target.with_name(f".{uuid.uuid4().hex}.tmp")
+        try:
+            temporary.write_text(data.content, encoding="utf-8")
+            if data.expected_modified_ns and target.stat().st_mtime_ns != data.expected_modified_ns and not data.force:
+                raise HTTPException(409, "文件已被其他程序修改，请重新加载后再保存，或确认覆盖")
+            temporary.replace(target)
+            stat = target.stat()
+        finally:
+            temporary.unlink(missing_ok=True)
     return {
         "status": "success",
         "path": _notebook_rel(target),
         "modified_ns": stat.st_mtime_ns,
         "revision": str(stat.st_mtime_ns),
         "size": stat.st_size,
+        "metadata": _note_metadata(data.content),
     }
 
 
 @app.post("/api/notebook/create")
 def notebook_create(data: NotebookCreateRequest):
     item_type = "folder" if data.type == "folder" else "file"
-    name = _notebook_clean_name(data.name, ".txt" if item_type == "file" else "")
+    name = _notebook_clean_name(data.name, ".md" if item_type == "file" else "")
     parent = _notebook_path(data.parent)
     if not parent.exists() or not parent.is_dir():
         raise HTTPException(400, "父目录不存在")
@@ -3215,11 +3313,12 @@ def notebook_move(data: NotebookMoveRequest):
 
 
 @app.get("/api/images/list")
-def images_list(folder: str = ""):
+def images_list(folder: str = "", limit: int = 0):
     if not folder:
         raise HTTPException(400, "请先选择图片文件夹")
     files = _list_images(folder)
-    return {"folder": folder, "count": len(files), "files": [os.path.basename(f) for f in files], "full_paths": files}
+    shown = files[:limit] if limit > 0 else files
+    return {"folder": folder, "count": len(files), "files": [os.path.basename(f) for f in shown], "full_paths": shown}
 
 
 @app.get("/api/wallpapers")
@@ -3429,6 +3528,13 @@ def toolbox_lsb_extract(req: LSBExtractRequest):
     }
 
 
+@app.post("/api/toolbox/lsb/plane")
+def toolbox_lsb_plane(req: LSBPreviewRequest):
+    if not os.path.isfile(req.image_path):
+        raise HTTPException(400, "图片不存在")
+    return Response(plane_png(req.image_path, req.channels, req.bit, req.order), media_type="image/png")
+
+
 @app.post("/api/toolbox/lsb/preview")
 def toolbox_lsb_preview(req: LSBPreviewRequest):
     if not os.path.isfile(req.image_path):
@@ -3547,6 +3653,8 @@ def toolbox_image_combine_run(req: ImageCombineRequest):
     if output_path.suffix.lower() in {".jpg", ".jpeg"}:
         save_image = canvas.convert("RGB")
         save_image.save(output_path, quality=95)
+    elif output_path.suffix.lower() == ".png":
+        save_image.save(output_path, compress_level=1)
     else:
         save_image.save(output_path)
     return {
@@ -3558,6 +3666,15 @@ def toolbox_image_combine_run(req: ImageCombineRequest):
         "note": note,
         "command": f"内部 Pillow 双图组合：{req.image_a} + {req.image_b} -> {output_path}",
     }
+
+
+def _save_gif_frame(frame: Image.Image, output: Path, suffix: str) -> None:
+    if suffix == "jpg":
+        frame.convert("RGB").save(output, quality=95)
+    elif suffix == "png":
+        frame.save(output, format="PNG", compress_level=1)
+    else:
+        frame.save(output, format=suffix.upper())
 
 
 @app.post("/api/toolbox/gif/extract")
@@ -3576,20 +3693,25 @@ def toolbox_gif_extract(req: GifExtractRequest):
     frames: List[Dict[str, Any]] = []
     manifest: Dict[str, Any] = {}
     try:
-        with Image.open(gif_path) as gif:
+        suffix = "jpg" if frame_format == "jpeg" else frame_format
+        with Image.open(gif_path) as gif, ThreadPoolExecutor(max_workers=3) as writers:
+            # GIF disposal depends on earlier frames. Decode in order and only
+            # parallelize independent frame compression with a bounded queue.
+            pending = deque()
+            capacity = min(3, max(1, (64 * 1024 * 1024) // (gif.width * gif.height * 4)))
             for index, frame in enumerate(ImageSequence.Iterator(gif)):
                 if index % every_n != 0:
                     continue
-                if max_frames and len(frames) >= max_frames:
-                    break
+                if len(pending) >= capacity:
+                    pending.popleft().result()
                 duration = int(frame.info.get("duration", 0) or 0)
-                frame_image = ImageOps.exif_transpose(frame).convert("RGBA")
-                suffix = "jpg" if frame_format == "jpeg" else frame_format
+                oriented = ImageOps.exif_transpose(frame) if frame.getexif().get(274, 1) != 1 else frame
+                frame_image = oriented.convert("RGBA")
                 output = output_dir / f"{prefix}_{index:04d}.{suffix}"
-                if suffix == "jpg":
-                    frame_image.convert("RGB").save(output, quality=95)
+                if capacity == 1:
+                    _save_gif_frame(frame_image, output, suffix)
                 else:
-                    frame_image.save(output, format=suffix.upper())
+                    pending.append(writers.submit(_save_gif_frame, frame_image, output, suffix))
                 frames.append({
                     "index": index,
                     "path": str(output),
@@ -3597,6 +3719,10 @@ def toolbox_gif_extract(req: GifExtractRequest):
                     "width": frame_image.width,
                     "height": frame_image.height,
                 })
+                if max_frames and len(frames) >= max_frames:
+                    break
+            for task in pending:
+                task.result()
             manifest = {
                 "source": gif_path,
                 "output_dir": str(output_dir),
@@ -3685,23 +3811,24 @@ def toolbox_ocr_barcode_recognize(req: OcrBarcodeRequest):
     }
 
 
+@lru_cache(maxsize=4)
+def _exiftool_version(exe: Path, modified_ns: int, size: int) -> str:
+    result = subprocess.run(
+        [str(exe), "-ver"], cwd=str(exe.parent), capture_output=True,
+        text=True, encoding="utf-8", errors="replace", timeout=10,
+        creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
+    )
+    return ((result.stdout or "") + (result.stderr or "")).strip()
+
+
 @app.get("/api/toolbox/exif/status")
 def toolbox_exif_status():
     exe = _find_exiftool_exe()
     version = ""
     if exe:
         try:
-            result = subprocess.run(
-                [str(exe), "-ver"],
-                cwd=str(exe.parent),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=10,
-                creationflags=CREATE_NO_WINDOW if sys.platform == "win32" else 0,
-            )
-            version = ((result.stdout or "") + (result.stderr or "")).strip()
+            info = exe.stat()
+            version = _exiftool_version(exe, info.st_mtime_ns, info.st_size)
         except Exception as exc:
             version = f"版本读取失败：{exc}"
     return {
@@ -3906,7 +4033,7 @@ def smart_jigsaw(req: SmartJigsawRequest):
         output.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.NamedTemporaryFile(dir=output.parent, suffix=".tmp", delete=False) as destination:
             temporary = Path(destination.name)
-            image.save(destination, format="PNG")
+            image.save(destination, format="PNG", compress_level=1)
         temporary.replace(output)
     except OSError as exc:
         raise HTTPException(400, f"保存还原图片失败：{exc}") from exc

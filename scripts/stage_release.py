@@ -94,6 +94,7 @@ def stage(engine):
         copy_path(ROOT / name, engine / name)
     notices = engine / 'THIRD_PARTY_NOTICES'
     copy_path(ROOT / 'docs' / 'third_party' / 'Hy-MT2', notices / 'Hy-MT2')
+    copy_path(ROOT / 'docs' / 'third_party' / 'frontend.txt', notices / 'frontend.txt')
     (notices / 'Python-packages.txt').write_text('\n'.join(f'{name}=={version}' for name, version in sorted(versions.items())) + '\n', encoding='utf-8')
     print(f'Staged {len(versions)} Python distributions and the tool resources.')
 

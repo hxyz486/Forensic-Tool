@@ -52,18 +52,13 @@ class Individual(object):
         """
         if self._fitness is None:
             fitness_value = 1.0 / self.FITNESS_FACTOR
-            for i in range(self.rows):
-                for j in range(self.columns - 1):
-                    ids = (self[i][j].id, self[i][j + 1].id)
-                    fitness_value += ImageAnalysis.get_dissimilarity(
-                        ids, orientation="LR"
-                    )
-            for i in range(self.rows - 1):
-                for j in range(self.columns):
-                    ids = (self[i][j].id, self[i + 1][j].id)
-                    fitness_value += ImageAnalysis.get_dissimilarity(
-                        ids, orientation="TD"
-                    )
+            ids = [piece.id for piece in self.pieces]
+            costs = ImageAnalysis.dissimilarity_measures
+            for start in range(0, len(ids), self.columns):
+                for i in range(start, start + self.columns - 1):
+                    fitness_value += costs[ids[i], ids[i + 1]]["LR"]
+            for i in range(len(ids) - self.columns):
+                fitness_value += costs[ids[i], ids[i + self.columns]]["TD"]
 
             self._fitness = self.FITNESS_FACTOR / fitness_value
 

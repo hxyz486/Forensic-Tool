@@ -64,27 +64,35 @@ def _seam_cost(samples: list[dict], outgoing: str, incoming: str) -> np.ndarray:
 
 def _match_grid(horizontal: np.ndarray, vertical: np.ndarray, cols: int) -> tuple[float, list[int]]:
     count = len(horizontal)
-    # Each candidate tracks its placed tiles and which indices are still available.
-    beam = [(0.0, (tile,), ((1 << count) - 1) ^ (1 << tile)) for tile in range(count)]
-    empty_cost = np.zeros(count)
-    indices = tuple(1 << tile for tile in range(count))
+    # Evaluate all beam entries in one batch. Keep the previous argsort tie
+    # order by filtering used tiles *after* ranking each row.
+    orders = np.arange(count)[:, None]
+    available = ~np.eye(count, dtype=bool)
+    scores = np.zeros(count)
+    ranks = np.arange(count)
+    empty = np.zeros(count)
     for pos in range(1, count):
-        linked_left = pos % cols != 0
-        linked_above = pos >= cols
-        next_beam = []
-        for score, order, remaining in beam:
-            left = horizontal[order[-1]] if linked_left else empty_cost
-            above = vertical[order[pos - cols]] if linked_above else empty_cost
-            costs = left + above
-            shortlist = [tile for tile in costs.argsort() if remaining & indices[tile]][:6]
-            next_beam.extend(
-                (score + float(costs[tile]), (*order, int(tile)), remaining ^ indices[tile])
-                for tile in shortlist
-            )
-        beam = sorted(next_beam)[:_BEAM_WIDTH]
-    score, order, _ = beam[0]
+        left = horizontal[orders[:, -1]] if pos % cols else empty
+        above = vertical[orders[:, pos - cols]] if pos >= cols else empty
+        costs = left + above
+        ranked = costs.argsort(axis=1)
+        unused = np.take_along_axis(available, ranked, axis=1)
+        choices = ranked[unused].reshape(len(orders), count - pos)[:, :6]
+        totals = scores[:, None] + np.take_along_axis(costs, choices, axis=1)
+        # Equal scores were ordered by the entire tuple of tile indices.
+        # A parent's lexicographic rank and the next tile give the same order.
+        keys = ranks[:, None] * count + choices
+        best = np.lexsort((keys.ravel(), totals.ravel()))[:_BEAM_WIDTH]
+        parents, slots = np.divmod(best, choices.shape[1])
+        tiles = choices[parents, slots]
+        orders = np.column_stack((orders[parents], tiles))
+        available = available[parents]
+        available[np.arange(len(tiles)), tiles] = False
+        scores = totals.ravel()[best]
+        ranks = keys.ravel()[best].argsort().argsort()
+    score, order = float(scores[0]), orders[0].tolist()
     seams = 2 * count - cols - count // cols
-    return score / seams, list(order)
+    return score / seams, order
 
 
 def _match_edges(tiles: list[Image.Image]) -> tuple[list[int], int]:

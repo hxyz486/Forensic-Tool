@@ -3281,6 +3281,7 @@ html:not([data-theme='dark']) select:focus {
 }
 
 .global-search-body {
+  overflow-anchor: none;
   max-height: calc(100vh - 430px);
   min-height: 280px;
   overflow: auto;
@@ -3288,6 +3289,9 @@ html:not([data-theme='dark']) select:focus {
 }
 
 .global-search-row {
+  box-sizing: border-box;
+  height: max(52px, 3.6em);
+  white-space: nowrap;
   padding: 9px 12px;
   border-top: 1px solid rgba(148, 163, 184, .14);
   color: var(--hxy-text);

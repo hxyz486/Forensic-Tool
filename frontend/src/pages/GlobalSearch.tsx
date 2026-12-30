@@ -1,6 +1,6 @@
 import { API_BASE, waitForNativeApi } from '../localApi'
 import { WorkspaceHeader } from '../WorkspaceHeader'
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent } from 'react'
 
 let lastEverythingAutoStartAt = 0
 
@@ -104,6 +104,68 @@ function numberLabel(value: number) {
   return Number(value || 0).toLocaleString()
 }
 
+const SearchRows = memo(function SearchRows({ items, openPath, showContextMenu }: {
+  items: SearchItem[]
+  openPath: (path: string, mode: 'open' | 'reveal') => void
+  showContextMenu: (event: MouseEvent<HTMLDivElement>, item: SearchItem) => void
+}) {
+  const body = useRef<HTMLDivElement>(null)
+  const [range, setRange] = useState({ start: 0, end: 40, height: 52 })
+  const update = useCallback(() => {
+    const el = body.current
+    const row = el?.querySelector('.global-search-row')
+    if (!el || !row || !el.clientHeight) return
+    const height = row.getBoundingClientRect().height
+    if (!height) return
+    const start = Math.max(0, Math.floor(el.scrollTop / height) - 8)
+    const end = Math.ceil((el.scrollTop + el.clientHeight) / height) + 8
+    setRange(prev => prev.start === start && prev.end === end && prev.height === height ? prev : { start, end, height })
+  }, [])
+
+  const start = Math.min(range.start, Math.max(0, items.length - 1))
+  const end = Math.min(range.end, items.length)
+  useLayoutEffect(() => {
+    const el = body.current!
+    el.scrollTop = 0
+    update()
+    const observer = new ResizeObserver(update)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [items, update])
+  useLayoutEffect(() => {
+    const row = body.current?.querySelector('.global-search-row')
+    if (!row) return
+    const observer = new ResizeObserver(update)
+    observer.observe(row)
+    return () => observer.disconnect()
+  }, [items, start, update])
+
+  return <div className="global-search-body" ref={body} onScroll={update}>
+    <div style={{ height: start * range.height }} />
+    {items.slice(start, end).map(item => (
+      <div
+        className="global-search-row"
+        key={item.path}
+        onDoubleClick={() => openPath(item.path, 'open')}
+        onContextMenu={event => showContextMenu(event, item)}
+      >
+        <div className="global-search-name" title={item.path}>
+          <FileKindIcon kind={item.kind} />
+          <span>{item.name}</span>
+        </div>
+        <div className="global-search-path" title={item.parent}>{item.parent}</div>
+        <div>{item.size_label || '文件夹'}</div>
+        <div>{modifiedLabel(item.modified)}</div>
+        <div className="global-search-actions">
+          <button className="jbtn" onClick={() => openPath(item.path, 'open')}>打开</button>
+          <button className="jbtn" onClick={() => openPath(item.path, 'reveal')}>定位</button>
+        </div>
+      </div>
+    ))}
+    <div style={{ height: (items.length - end) * range.height }} />
+  </div>
+})
+
 export default function GlobalSearch({ onBack, active = true }: Props) {
   const [roots, setRoots] = useState<RootItem[]>([])
   const [rootPath, setRootPath] = useState('__ALL_DRIVES__')
@@ -142,7 +204,6 @@ export default function GlobalSearch({ onBack, active = true }: Props) {
         setRootPath(items.find((item: RootItem) => item.path === '__ALL_DRIVES__')?.path || items[0]?.path || '')
       })
       .catch(() => setStatus('读取搜索范围失败。'))
-    void refreshIndexStatus()
   }, [])
 
   useEffect(() => {
@@ -153,16 +214,19 @@ export default function GlobalSearch({ onBack, active = true }: Props) {
     if (activeSeenRef.current) return
     activeSeenRef.current = true
     const now = Date.now()
-    if (now - lastEverythingAutoStartAt < 2500) return
+    if (now - lastEverythingAutoStartAt < 2500) {
+      if (!indexStatus) void refreshIndexStatus()
+      return
+    }
     lastEverythingAutoStartAt = now
     void rebuildIndex(true)
   }, [active])
 
   useEffect(() => {
-    if (!indexStatus?.running) return
+    if (!active || !indexStatus?.running) return
     const timer = window.setInterval(() => void refreshIndexStatus(), 1200)
     return () => window.clearInterval(timer)
-  }, [indexStatus?.running])
+  }, [active, indexStatus?.running])
 
   useEffect(() => {
     const closeMenu = () => setContextMenu(null)
@@ -273,7 +337,7 @@ export default function GlobalSearch({ onBack, active = true }: Props) {
     }
   }
 
-  async function openPath(path: string, mode: 'open' | 'reveal') {
+  const openPath = useCallback(async (path: string, mode: 'open' | 'reveal') => {
     try {
       await fetch(`${API_BASE}/api/files/open`, {
         method: 'POST',
@@ -283,16 +347,16 @@ export default function GlobalSearch({ onBack, active = true }: Props) {
     } catch {
       setStatus('打开路径失败。')
     }
-  }
+  }, [])
 
-  function showContextMenu(event: MouseEvent<HTMLDivElement>, item: SearchItem) {
+  const showContextMenu = useCallback((event: MouseEvent<HTMLDivElement>, item: SearchItem) => {
     event.preventDefault()
     setContextMenu({
       x: Math.min(event.clientX, window.innerWidth - 210),
       y: Math.min(event.clientY, window.innerHeight - 132),
       item,
     })
-  }
+  }, [])
 
   async function runContextAction(mode: 'open' | 'reveal') {
     if (!contextMenu) return
@@ -403,32 +467,15 @@ export default function GlobalSearch({ onBack, active = true }: Props) {
             <span>修改时间</span>
             <span>操作</span>
           </div>
-          <div className="global-search-body">
-            {response?.results?.length ? response.results.map(item => (
-              <div
-                className="global-search-row"
-                key={item.path}
-                onDoubleClick={() => openPath(item.path, 'open')}
-                onContextMenu={event => showContextMenu(event, item)}
-              >
-                <div className="global-search-name" title={item.path}>
-                  <FileKindIcon kind={item.kind} />
-                  <span>{item.name}</span>
-                </div>
-                <div className="global-search-path" title={item.parent}>{item.parent}</div>
-                <div>{item.size_label || '文件夹'}</div>
-                <div>{modifiedLabel(item.modified)}</div>
-                <div className="global-search-actions">
-                  <button className="jbtn" onClick={() => openPath(item.path, 'open')}>打开</button>
-                  <button className="jbtn" onClick={() => openPath(item.path, 'reveal')}>定位</button>
-                </div>
-              </div>
-            )) : (
+          {response?.results?.length ? (
+            <SearchRows items={response.results} openPath={openPath} showContextMenu={showContextMenu} />
+          ) : (
+            <div className="global-search-body">
               <div className="global-search-empty">
                 {loading ? '正在搜索，请稍候。' : '暂无结果。打开本页会自动启动 Everything，就绪后输入关键词搜索。'}
               </div>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </section>
       {contextMenu ? (

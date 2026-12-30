@@ -326,11 +326,28 @@ export default function ZeroWidthStego({ onBack }: Props) {
   const [selectedCandidate, setSelectedCandidate] = useState('')
   const [textStatus, setTextStatus] = useState('等待输入')
   const analysisSource = stegoText
-  const detectedStats = useMemo(() => ZERO_WIDTH_CATALOG.map(item => ({
-    ...item,
-    count: Array.from(analysisSource).filter(char => char === item.char).length,
-  })).filter(item => item.count > 0), [analysisSource])
-  const activeDigits = useMemo(() => extractDigits(analysisSource, chars), [analysisSource, chars])
+  const { detectedStats, sourceLength, activeDigits, digitCount } = useMemo(() => {
+    const counts = new Map(ZERO_WIDTH_CATALOG.map(item => [item.char, 0]))
+    const lookup = new Map(chars.map((char, index) => [char, index]))
+    const activeDigits: number[] = []
+    let sourceLength = 0
+    let digitCount = 0
+    for (const char of analysisSource) {
+      sourceLength++
+      const count = counts.get(char)
+      if (count === undefined) continue
+      counts.set(char, count + 1)
+      const digit = lookup.get(char)
+      if (digit !== undefined) {
+        digitCount++
+        if (activeDigits.length < 512) activeDigits.push(digit)
+      }
+    }
+    const detectedStats = ZERO_WIDTH_CATALOG.map(item => ({
+      ...item, count: counts.get(item.char) || 0,
+    })).filter(item => item.count > 0)
+    return { detectedStats, sourceLength, activeDigits, digitCount }
+  }, [analysisSource, chars])
   const currentWidth = codeLength(0xffff, chars.length)
   const activeCharSet = new Set(chars)
 
@@ -408,7 +425,6 @@ export default function ZeroWidthStego({ onBack }: Props) {
     setChars(next)
   }
 
-  const sourceLength = Array.from(analysisSource).length
   const totalZeroWidth = detectedStats.reduce((sum, item) => sum + item.count, 0)
 
   return (
@@ -467,7 +483,7 @@ export default function ZeroWidthStego({ onBack }: Props) {
           <div className="zw-actions"><button className="jbtn" onClick={() => setChars(DEFAULT_CHARS)}>恢复兼容映射</button></div>
         </div>
         <div className="zw-analysis-summary">
-          <div><span>总字符</span><strong>{sourceLength}</strong></div><div><span>零宽字符</span><strong>{totalZeroWidth}</strong></div><div><span>检测种类</span><strong>{detectedStats.length}</strong></div><div><span>当前基数</span><strong>{chars.length}</strong></div><div><span>每组位数</span><strong>{currentWidth}</strong></div><div><span>完整分组</span><strong>{Math.floor(activeDigits.length / currentWidth)}</strong></div>
+          <div><span>总字符</span><strong>{sourceLength}</strong></div><div><span>零宽字符</span><strong>{totalZeroWidth}</strong></div><div><span>检测种类</span><strong>{detectedStats.length}</strong></div><div><span>当前基数</span><strong>{chars.length}</strong></div><div><span>每组位数</span><strong>{currentWidth}</strong></div><div><span>完整分组</span><strong>{Math.floor(digitCount / currentWidth)}</strong></div>
         </div>
         <div className="zw-analysis-grid">
           <div>
@@ -500,7 +516,7 @@ export default function ZeroWidthStego({ onBack }: Props) {
         </div>
         <div className="zw-digit-preview">
           <span>分组预览</span>
-          <code>{activeDigits.length ? activeDigits.slice(0, 512).map(digit => digit.toString(chars.length)).join('').match(new RegExp(`.{1,${currentWidth}}`, 'g'))?.join(' ') : '尚无可分析数据'}</code>
+          <code>{activeDigits.length ? activeDigits.map(digit => digit.toString(chars.length)).join('').match(new RegExp(`.{1,${currentWidth}}`, 'g'))?.join(' ') : '尚无可分析数据'}</code>
         </div>
       </section>
     </div>

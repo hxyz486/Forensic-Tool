@@ -1,5 +1,5 @@
 from typing import List, Tuple, Dict
-from gaps.fitness import dissimilarity_measure
+import numpy as np
 from gaps.progress_bar import print_progress
 
 
@@ -22,35 +22,38 @@ class ImageAnalysis(object):
 
     @classmethod
     def analyze_image(cls, pieces):
+        cls.dissimilarity_measures.clear()
+        cls.best_match_table.clear()
+        if not pieces:
+            return
         for piece in pieces:
-            # For each edge we keep best matches as a sorted list.
-            # Edges with lower dissimilarity_measure have higher priority.
             cls.best_match_table[piece.id] = {"T": [], "R": [], "D": [], "L": []}
 
-        def update_best_match_table(first_piece, second_piece):
-            measure = dissimilarity_measure(first_piece, second_piece, orientation)
-            cls.put_dissimilarity(
-                (first_piece.id, second_piece.id), orientation, measure
-            )
-            cls.best_match_table[second_piece.id][orientation[0]].append(
-                (first_piece.id, measure)
-            )
-            cls.best_match_table[first_piece.id][orientation[1]].append(
-                (second_piece.id, measure)
-            )
-
-        # Calculate dissimilarity measures and best matches for each piece.
-        iterations = len(pieces) - 1
-        for first in range(iterations):
-            print_progress(first, iterations - 1, prefix="=== Analyzing image:")
-            for second in range(first + 1, len(pieces)):
-                for orientation in ["LR", "TD"]:
-                    update_best_match_table(pieces[first], pieces[second])
-                    update_best_match_table(pieces[second], pieces[first])
+        # Cache the four strips once. Compare one outgoing edge to a batch
+        # of incoming edges while preserving the per-pixel reduction order.
+        edges = {
+            "LR": (np.stack([p[:, -1, :] for p in pieces]), np.stack([p[:, 0, :] for p in pieces])),
+            "TD": (np.stack([p[-1, :, :] for p in pieces]), np.stack([p[0, :, :] for p in pieces])),
+        }
+        for first, piece in enumerate(pieces):
+            print_progress(first + 1, len(pieces), prefix="=== Analyzing image:")
+            for orientation, (outgoing, incoming) in edges.items():
+                batch = max(1, 262144 // incoming[0].size)
+                for start in range(0, len(pieces), batch):
+                    delta = outgoing[first] - incoming[start:start + batch]
+                    squared = np.power(delta / 255.0, 2)
+                    measures = np.sqrt(squared.sum(axis=2).sum(axis=1))
+                    for second, measure in enumerate(measures, start):
+                        if first == second:
+                            continue
+                        other = pieces[second].id
+                        cls.put_dissimilarity((piece.id, other), orientation, measure)
+                        cls.best_match_table[other][orientation[0]].append((piece.id, measure))
+                        cls.best_match_table[piece.id][orientation[1]].append((other, measure))
 
         for piece in pieces:
-            for orientation in ["T", "L", "R", "D"]:
-                cls.best_match_table[piece.id][orientation].sort(key=lambda x: x[1])
+            for matches in cls.best_match_table[piece.id].values():
+                matches.sort(key=lambda pair: pair[1])
 
     @classmethod
     def put_dissimilarity(cls, ids, orientation, value):
