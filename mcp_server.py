@@ -18,7 +18,7 @@ from typing import Any
 
 
 SERVER_NAME = "hxy-mcp-service"
-SERVER_VERSION = "1.1.0"
+SERVER_VERSION = "1.1.1"
 DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 BASE_URL = os.environ.get("HXY_MCP_BASE_URL", DEFAULT_BASE_URL).rstrip("/")
 MAX_RESPONSE_CHARS = int(os.environ.get("HXY_MCP_MAX_RESPONSE_CHARS", "60000") or "60000")
@@ -43,14 +43,18 @@ def _tool_result(value: Any, is_error: bool = False) -> dict[str, Any]:
     }
 
 
-def _read_frame() -> dict[str, Any] | None:
+def _read_frame() -> tuple[Any, bool] | None:
     headers: dict[str, str] = {}
     while True:
         line = sys.stdin.buffer.readline()
         if line == b"":
             return None
-        if line in (b"\r\n", b"\n"):
-            break
+        if not headers and line.lstrip().startswith((b"{", b"[")):
+            return json.loads(line), False
+        if not line.strip():
+            if headers:
+                break
+            continue
         key, sep, value = line.decode("ascii", errors="replace").partition(":")
         if sep:
             headers[key.strip().lower()] = value.strip()
@@ -61,13 +65,15 @@ def _read_frame() -> dict[str, Any] | None:
     body = sys.stdin.buffer.read(int(length_text))
     if not body:
         return None
-    return json.loads(body.decode("utf-8"))
+    return json.loads(body), True
 
 
-def _write_frame(payload: dict[str, Any]) -> None:
+def _write_frame(payload: Any, header: bool) -> None:
     data = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
-    sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii"))
-    sys.stdout.buffer.write(data)
+    if header:
+        sys.stdout.buffer.write(f"Content-Length: {len(data)}\r\n\r\n".encode("ascii") + data)
+    else:
+        sys.stdout.buffer.write(data + b"\n")
     sys.stdout.buffer.flush()
 
 
@@ -180,7 +186,7 @@ TOOLS: list[dict[str, Any]] = [
         "description": "调用 HXY 本地后端 GET 接口。path 只能是 /api/ 开头的相对路径。",
         "inputSchema": _schema(
             {
-                "path": _string("例如 /api/disk/aim/status。"),
+                "path": _string("例如 /api/disk/status。"),
                 "query": _object("查询参数。"),
                 "timeout_seconds": _integer("超时秒数。", 30, 1),
             },
@@ -217,34 +223,39 @@ TOOLS: list[dict[str, Any]] = [
             },
         ),
     },
-    {"name": "hxy_aim_status", "description": "查看 Arsenal Image Mounter 状态。", "inputSchema": _schema({})},
+    {"name": "hxy_disk_status", "description": "查看已打开的镜像、Dokan 2 和可用盘符。", "inputSchema": _schema({})},
     {
-        "name": "hxy_aim_mount",
-        "description": "使用 Arsenal Image Mounter 挂载磁盘镜像。",
-        "inputSchema": _schema(
-            {
-                "image_path": _string("磁盘镜像路径。"),
-                "read_only": _boolean("只读挂载。", True),
-                "fake_signature": _boolean("使用 fake signature。", True),
-                "stage_to_local": _boolean("先缓存到本地。", False),
-                "timeout_seconds": _integer("超时秒数。", 1800, 1),
-            },
-            ["image_path"],
-        ),
+        "name": "hxy_disk_mount",
+        "description": "用 Dissect 只读打开本地磁盘镜像，返回 session_id。",
+        "inputSchema": _schema({
+            "image_path": _string("本地镜像绝对路径。"),
+            "drive_letter": _string("默认内置浏览，指定如 M: 需要 Dokan 2。", ""),
+        }, ["image_path"]),
     },
     {
-        "name": "hxy_aim_dismount",
-        "description": "卸载 AIM 挂载的磁盘镜像。",
-        "inputSchema": _schema(
-            {
-                "image_path": _string("镜像路径，可留空。", ""),
-                "device_path": _string("设备路径，可留空。", ""),
-                "strategy": _string("卸载策略。", "aim"),
-                "timeout_seconds": _integer("超时秒数。", 300, 1),
-            },
-        ),
+        "name": "hxy_disk_list",
+        "description": "列出镜像内的目录，每页最多 500 项。",
+        "inputSchema": _schema({
+            "session_id": _string("镜像会话 ID。"),
+            "path": _string("镜像内路径，默认根目录。", ""),
+            "offset": _integer("跳过项目数。", 0, 0),
+        }, ["session_id"]),
     },
-    {"name": "hxy_cleanup", "description": "触发软件清理逻辑，尝试释放 AIM、聊天服务等运行时进程。", "inputSchema": _schema({})},
+    {
+        "name": "hxy_disk_export",
+        "description": "导出镜像内的单个文件，不覆盖已有文件。",
+        "inputSchema": _schema({
+            "session_id": _string("镜像会话 ID。"),
+            "path": _string("镜像内文件路径。"),
+            "output": _string("本地目标绝对路径。"),
+        }, ["session_id", "path", "output"]),
+    },
+    {
+        "name": "hxy_disk_dismount",
+        "description": "关闭本工具箱的指定镜像会话及对应只读盘符。",
+        "inputSchema": _schema({"session_id": _string("镜像会话 ID。")}, ["session_id"]),
+    },
+    {"name": "hxy_cleanup", "description": "触发软件清理逻辑，尝试释放本工具箱打开的镜像、聊天服务等运行时进程。", "inputSchema": _schema({})},
 ]
 
 
@@ -273,12 +284,11 @@ def _call_tool(name: str, args: dict[str, Any]) -> dict[str, Any]:
                 "max_size": args.get("max_size", 0),
             }
             return _tool_result(_http_json("POST", "/api/files/search", body=body, timeout=120))
-        if name == "hxy_aim_status":
-            return _tool_result(_http_json("GET", "/api/disk/aim/status"))
-        if name == "hxy_aim_mount":
-            return _tool_result(_http_json("POST", "/api/disk/aim/mount", body=args, timeout=_timeout(args.get("timeout_seconds"), 1800)))
-        if name == "hxy_aim_dismount":
-            return _tool_result(_http_json("POST", "/api/disk/aim/dismount", body=args, timeout=_timeout(args.get("timeout_seconds"), 300)))
+        if name == "hxy_disk_status":
+            return _tool_result(_http_json("GET", "/api/disk/status"))
+        if name in {"hxy_disk_mount", "hxy_disk_list", "hxy_disk_export", "hxy_disk_dismount"}:
+            op = name.removeprefix("hxy_disk_")
+            return _tool_result(_http_json("POST", f"/api/disk/{op}", body=args, timeout=3610 if op == "export" else 90))
         if name == "hxy_cleanup":
             return _tool_result(_http_json("POST", "/api/system/cleanup", body={}, timeout=600))
         return _tool_result({"error": f"未知工具：{name}"}, True)
@@ -323,7 +333,7 @@ def _prompt_get(name: str, args: dict[str, Any]) -> dict[str, Any]:
     goal = (args or {}).get("goal") or "协助用户完成取证与工具箱操作。"
     text = (
         "你是 HXY MCP服务的外部取证助手。优先使用 HXY MCP 工具调用软件内置能力，"
-        "包括 AIM 磁盘挂载和全局搜索。"
+        "包括只读镜像挂载和全局搜索。"
         "对磁盘镜像保持只读优先；进行挂载、卸载、扫描或长任务前说明目标和输出。"
         "遇到后端未启动、权限不足或工具缺失时，给出明确下一步。"
         f"当前目标：{goal}"
@@ -344,7 +354,7 @@ def _handle(request: dict[str, Any]) -> dict[str, Any] | None:
             result = {
                 "protocolVersion": params.get("protocolVersion") or "2024-11-05",
                 "capabilities": {"tools": {"listChanged": False}, "resources": {}, "prompts": {}},
-                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION, "websiteUrl": "https://github.com/hxyz486/Forensic-Tool/tree/v1.1.0"},
+                "serverInfo": {"name": SERVER_NAME, "version": SERVER_VERSION, "websiteUrl": "https://github.com/hxyz486/Forensic-Tool/tree/v1.1.1"},
             }
         elif method == "ping":
             result = {}
@@ -386,12 +396,13 @@ def _invalid_request(request_id: Any) -> dict[str, Any]:
 def main() -> int:
     while True:
         try:
-            request = _read_frame()
-            if request is None:
+            frame = _read_frame()
+            if frame is None:
                 return 0
+            request, header = frame
             response = handle_jsonrpc_payload(request)
             if response is not None:
-                _write_frame(response)
+                _write_frame(response, header)
         except Exception:
             print(traceback.format_exc(), file=sys.stderr)
             return 1

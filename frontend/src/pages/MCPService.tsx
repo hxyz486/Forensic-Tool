@@ -127,7 +127,7 @@ export default function MCPService({ onBack }: MCPServiceProps) {
       <section className="mcp-service-capabilities">
         <h2>可调用能力</h2>
         <div>
-          {['后端健康检查', '工具箱目录读取', '全局搜索', 'AIM 镜像挂载', '后台清理'].map(item => (
+          {['后端健康检查', '工具箱目录读取', '全局搜索', '只读镜像挂载', '后台清理'].map(item => (
             <span key={item}>{item}</span>
           ))}
         </div>

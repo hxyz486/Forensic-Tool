@@ -5,7 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 import numpy as np
 from fastapi import HTTPException
@@ -144,17 +144,18 @@ class ToolPerformanceTests(unittest.TestCase):
     def test_shutdown_skips_unused_tools_and_runs_once(self):
         with patch.object(main, "_everything_process", None), \
              patch.object(main, "_chat_processes", {}), \
-             patch.object(main, "_disk_mounts", []), \
-             patch.object(main, "_find_aim_cli", side_effect=AssertionError), \
-             patch.object(main, "_dismount_aim_device") as dismount, \
+             patch.object(main, "_images", main.ImageSessions()), \
              patch.object(main, "_stop_everything_instance") as stop:
             main.shutdown_cleanup()
             stop.assert_not_called()
-            dismount.assert_not_called()
-            main._disk_mounts.extend([{"device_path": "test-disk"}, {"device_path": ""}])
+            session = MagicMock()
+            main._images.sessions["owned"] = session
+            main._everything_process = MagicMock()
+            main._everything_process.poll.return_value = None
             main.shutdown_cleanup()
             main.shutdown_cleanup()
-            dismount.assert_called_once_with("test-disk")
+            session.close.assert_called_once_with()
+            stop.assert_called_once_with()
 
     def test_gaps_batched_costs_match_scalar_reference(self):
         with patch.object(sys, "path", [str(main.GAPS_ROOT), *sys.path]):

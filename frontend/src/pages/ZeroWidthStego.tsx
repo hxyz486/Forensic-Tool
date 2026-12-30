@@ -1,3 +1,4 @@
+import { combineCarrier } from './carrier'
 import { useMemo, useState } from 'react'
 import { WorkspaceHeader } from '../WorkspaceHeader'
 
@@ -99,15 +100,6 @@ function codeUnitsToText(values: number[]) {
 function cleanCarrier(text: string, chars: string[]) {
   const hidden = new Set(chars)
   return Array.from(text).filter(char => !hidden.has(char)).join('')
-}
-
-function combineCarrier(carrier: string, encoded: string, width: number) {
-  const visible = Array.from(carrier)
-  if (!visible.length) return encoded
-  const groups = encoded.match(new RegExp(`.{1,${width}}`, 'gu')) || []
-  const buckets = Array.from({ length: visible.length }, () => '')
-  groups.forEach((group, index) => { buckets[index % visible.length] += group })
-  return visible.map((char, index) => char + buckets[index]).join('')
 }
 
 function scoreDecodedText(text: string, remainder: number, overflow = 0) {

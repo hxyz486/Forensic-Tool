@@ -3,7 +3,6 @@ import json
 import atexit
 import hashlib
 import ipaddress
-import locale
 import mimetypes
 import os
 import random
@@ -38,6 +37,7 @@ from pydantic import BaseModel
 from PIL import Image, ImageChops, ImageOps, ImageSequence
 import numpy as np
 
+from backend.app.image_sessions import ImageSessions, free_letters, local_path
 from backend.app.lsb import extract_bytes as _extract_lsb_bytes, normalize_channels, plane_png
 from backend.app.offline_translate_process import IsolatedTranslateEngine
 from backend.app.smart_jigsaw import restore_tiles
@@ -64,7 +64,6 @@ USER_TMP_ROOT = (DESKTOP_DATA_ROOT or APP_BASE_ROOT) / "tmp" if DESKTOP_DATA_ROO
 CONFIG_FILE = DESKTOP_DATA_ROOT / "config.json" if DESKTOP_DATA_ROOT else PROJECT_ROOT / "config.json"
 IMAGE_THUMBNAIL_ROOT = USER_TMP_ROOT / "image_thumbnails"
 GAPS_ROOT = PROJECT_ROOT / "toolbox" / "gaps-main"
-AIM_ROOT = PROJECT_ROOT / "toolbox" / "ArsenalImageMounter"
 NOTEBOOK_ROOT = (DESKTOP_DATA_ROOT or PROJECT_ROOT) / "notebook"
 NOTEBOOK_DEFAULT_ROOT = NOTEBOOK_ROOT / "your_notebook"
 HXY_CHAT_ROOT = PROJECT_ROOT / "toolbox" / "HXY_Chat"
@@ -81,7 +80,6 @@ EVERYTHING_DATA_ROOT = USER_OUTPUT_ROOT / "everything"
 JIGSAW_OUTPUT = USER_OUTPUT_ROOT / "jigsaw"
 TOOLBOX_OUTPUT = USER_OUTPUT_ROOT / "toolbox"
 GAPS_RUNTIME = USER_TMP_ROOT / "gaps"
-AIM_STAGING_ROOT = USER_TMP_ROOT / "aim_staging"
 WALLPAPER_ALBUM_ROOT = PROJECT_ROOT / "壁纸纪念册"
 ABOUT_IMAGE_ROOT = PROJECT_ROOT / "HXY"
 IMG_EXTS = (".jpg", ".jpeg", ".png", ".bmp", ".gif", ".tiff", ".webp", ".ico", ".tif")
@@ -211,8 +209,8 @@ EXIF_LABELS = {
 }
 app = FastAPI(
     title="HXY 工具箱",
-    version="1.1.0",
-    description="源码 https://github.com/hxyz486/Forensic-Tool/tree/v1.1.0",
+    version="1.1.1",
+    description="源码 https://github.com/hxyz486/Forensic-Tool/tree/v1.1.1",
     license_info={"name": "AGPL-3.0-only", "identifier": "AGPL-3.0-only"},
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -220,7 +218,7 @@ app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, 
 _task_lock = threading.Lock()
 _tasks: Dict[str, Dict[str, Any]] = {}
 _latest_task_by_kind: Dict[str, str] = {}
-_disk_mounts: List[Dict[str, Any]] = []
+_images = ImageSessions()
 _chat_processes: Dict[str, subprocess.Popen] = {}
 _everything_process: Optional[subprocess.Popen] = None
 _legacy_cancel = False
@@ -377,37 +375,6 @@ def _notebook_clean_name(name: str, default_suffix: str = "") -> str:
 def _ensure_gaps_available():
     if not (GAPS_ROOT / "gaps" / "cli.py").is_file():
         raise HTTPException(500, f"拼图引擎不存在：{GAPS_ROOT}")
-
-
-def _find_aim_cli() -> Optional[Path]:
-    configured = load_config().get("aim_cli_path")
-    if isinstance(configured, str) and configured:
-        candidate = Path(configured)
-        if candidate.name.lower() == "aim_cli.exe" and candidate.is_absolute() and candidate.is_file():
-            return candidate
-    located = shutil.which("aim_cli.exe")
-    candidates = [
-        AIM_ROOT / "aim_cli.exe",
-        PROJECT_ROOT / "toolbox" / "AIM" / "aim_cli.exe",
-        PROJECT_ROOT / "toolbox" / "aim_cli.exe",
-    ]
-    if located:
-        candidates.append(Path(located))
-    found = next((path for path in candidates if path.is_file()), None)
-    if found:
-        return found
-    toolbox_root = PROJECT_ROOT / "toolbox"
-    if toolbox_root.is_dir():
-        for path in toolbox_root.rglob("aim_cli.exe"):
-            return path
-    return None
-
-
-def _ensure_aim_available() -> Path:
-    exe = _find_aim_cli()
-    if not exe:
-        raise HTTPException(500, "请先安装 Arsenal Image Mounter，并在挂载页面选择 aim_cli.exe。")
-    return exe
 
 
 def _find_exiftool_exe() -> Optional[Path]:
@@ -1970,237 +1937,6 @@ def _parse_timestamp_timezone(value: str) -> tuple[tzinfo, str]:
         raise HTTPException(400, f"时区无效：{value}，请使用 UTC+08:00 这种格式") from exc
 
 
-def _aim_provider_for_image(path: str) -> str:
-    ext = Path(path).suffix.lower()
-    if ext in {".e01", ".ex01", ".s01", ".l01"}:
-        return "LibEwf"
-    if ext in {".qcow", ".qcow2"}:
-        return "LibQcow"
-    if ext in {".aff", ".aff4"}:
-        return "LibAFF4"
-    if ext in {".vmdk", ".vhd", ".vhdx", ".vdi"}:
-        return "DiscUtils"
-    if ext in {".raw", ".img", ".dd", ".001"}:
-        return "None"
-    return "DiscUtils"
-
-
-def _find_aim_disk_number() -> Optional[int]:
-    if sys.platform != "win32":
-        return None
-    try:
-        result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "(Get-CimInstance Win32_DiskDrive | Where-Object {$_.Model -like '*Arsenal*'} | Select-Object -ExpandProperty Index | Select-Object -Last 1)",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        for line in result.stdout.splitlines():
-            value = line.strip()
-            if value.isdigit():
-                return int(value)
-    except Exception:
-        return None
-    return None
-
-
-def _aim_list_output(exe: Path) -> str:
-    try:
-        result = subprocess.run(
-            [str(exe), "--list"],
-            cwd=str(exe.parent),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        return (result.stdout or "") + (result.stderr or "")
-    except Exception as exc:
-        return f"AIM 列表读取失败：{exc}"
-
-
-def _aim_devices_from_list_output(output: str) -> List[str]:
-    devices: List[str] = []
-    for match in re.findall(r"(?:\\\\\?\\)?PhysicalDrive\d+", output, flags=re.IGNORECASE):
-        device = match
-        if not device.startswith("\\\\?\\"):
-            device = "\\\\?\\" + device
-        if device not in devices:
-            devices.append(device)
-    for match in re.findall(r"\b\d{6}\b", output):
-        if match not in devices:
-            devices.append(match)
-    return devices
-
-
-def _aim_known_devices(exe: Optional[Path] = None) -> List[str]:
-    devices: List[str] = []
-    exe = exe or _find_aim_cli()
-    if exe:
-        for device in _aim_devices_from_list_output(_aim_list_output(exe)):
-            if device not in devices:
-                devices.append(device)
-    if sys.platform == "win32":
-        try:
-            result = subprocess.run(
-                [
-                    "powershell.exe",
-                    "-NoProfile",
-                    "-NonInteractive",
-                    "-Command",
-                    "(Get-CimInstance Win32_DiskDrive | Where-Object {$_.Model -like '*Arsenal*' -or $_.Caption -like '*Arsenal*'} | Select-Object -ExpandProperty Index)",
-                ],
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                timeout=10,
-                creationflags=CREATE_NO_WINDOW,
-            )
-            for line in result.stdout.splitlines():
-                value = line.strip()
-                if value.isdigit():
-                    device = f"\\\\?\\PhysicalDrive{value}"
-                    if device not in devices:
-                        devices.append(device)
-        except Exception:
-            pass
-    return devices
-
-
-def _volumes_for_disk_number(disk_number: Optional[int]) -> List[Dict[str, Any]]:
-    if disk_number is None or sys.platform != "win32":
-        return []
-    script = (
-        f"$parts = Get-Disk -Number {disk_number} -ErrorAction SilentlyContinue | Get-Partition -ErrorAction SilentlyContinue; "
-        "if (-not $parts) { @() | ConvertTo-Json -Compress; exit 0 } "
-        "$parts | ForEach-Object { "
-        "  $vol = $_ | Get-Volume -ErrorAction SilentlyContinue; "
-        "  [PSCustomObject]@{ "
-        "    DriveLetter = if ($_.DriveLetter) { $_.DriveLetter.ToString() + ':' } else { $null }; "
-        "    PartitionNumber = $_.PartitionNumber; "
-        "    Size = $_.Size; "
-        "    Offset = $_.Offset; "
-        "    Type = $_.Type; "
-        "    VolumeLabel = if ($vol) { $vol.FileSystemLabel } else { $null }; "
-        "    FileSystem = if ($vol) { $vol.FileSystem } else { $null } "
-        "  } "
-        "} | ConvertTo-Json -Compress"
-    )
-    try:
-        result = subprocess.run(
-            _mountd_command(script),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=30,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        raw = result.stdout.strip()
-        if not raw or raw in {"null", "[]"}:
-            return []
-        data = json.loads(raw)
-        return [data] if isinstance(data, dict) else data
-    except Exception:
-        return []
-
-
-def _dismount_aim_device(device_path: str = "") -> tuple[bool, str]:
-    exe = _find_aim_cli()
-    if not exe:
-        return False, "AIM 不存在，无法卸载"
-    device = device_path
-    if not device:
-        devices = _aim_known_devices(exe)
-        device = devices[-1] if devices else ""
-    if not device:
-        return True, "未检测到可卸载的 AIM 虚拟磁盘"
-    try:
-        result = subprocess.run(
-            [str(exe), f"--dismount={device}", "--force"],
-            cwd=str(exe.parent),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=60,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        output = (result.stdout or "") + (result.stderr or "")
-        return result.returncode == 0, output.strip() or f"AIM 返回码：{result.returncode}"
-    except Exception as exc:
-        return False, str(exc)
-
-
-def _dismount_all_aim_devices() -> List[Dict[str, Any]]:
-    exe = _find_aim_cli()
-    if not exe:
-        return [{"success": False, "device_path": "", "output": "AIM 不存在，无法卸载"}]
-
-    devices: List[str] = []
-    for mounted in list(_disk_mounts):
-        device = (mounted.get("device_path") or "").strip()
-        if device and device not in devices:
-            devices.append(device)
-    for device in _aim_known_devices(exe):
-        if device and device not in devices:
-            devices.append(device)
-
-    if not devices:
-        _disk_mounts.clear()
-        return [{"success": True, "device_path": "", "output": "未检测到可卸载的 AIM 虚拟磁盘"}]
-
-    results: List[Dict[str, Any]] = []
-    for device in devices:
-        ok, output = _dismount_aim_device(device)
-        results.append({"success": ok, "device_path": device, "output": output})
-    _disk_mounts.clear()
-    return results
-
-
-def _remove_aim_staging_for(entry: Optional[Dict[str, Any]]):
-    if not entry or not entry.get("staged"):
-        return
-    mounted_source = entry.get("mounted_source_path") or ""
-    if not mounted_source:
-        return
-    try:
-        staged_path = Path(mounted_source).resolve()
-        staging_root = AIM_STAGING_ROOT.resolve()
-        for parent in [staged_path.parent, *staged_path.parents]:
-            if parent.parent == staging_root:
-                shutil.rmtree(parent, ignore_errors=True)
-                return
-    except Exception:
-        return
-
-
-def _mountd_command(script: str) -> List[str]:
-    return ["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]
-
-
-def _ps_quote(value: str) -> str:
-    return "'" + value.replace("'", "''") + "'"
-
-
-def _windows_console_encoding() -> str:
-    if sys.platform != "win32":
-        return "utf-8"
-    return locale.getpreferredencoding(False) or "mbcs"
-
-
 def _is_process_elevated() -> bool:
     if sys.platform != "win32":
         return False
@@ -2209,37 +1945,6 @@ def _is_process_elevated() -> bool:
         return bool(ctypes.windll.shell32.IsUserAnAdmin())
     except Exception:
         return False
-
-
-def _has_aim_adapter() -> bool:
-    if sys.platform != "win32":
-        return False
-    try:
-        result = subprocess.run(
-            [
-                "powershell.exe",
-                "-NoProfile",
-                "-NonInteractive",
-                "-Command",
-                "$p = Get-PnpDevice -ErrorAction SilentlyContinue | Where-Object { $_.FriendlyName -like '*Arsenal*' -or $_.InstanceId -like '*Arsenal*' }; if ($p) { 'yes' }",
-            ],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=10,
-            creationflags=CREATE_NO_WINDOW,
-        )
-        return "yes" in result.stdout.lower()
-    except Exception:
-        return False
-
-
-def _available_drive_letters() -> List[str]:
-    if sys.platform != "win32":
-        return []
-    used = {letter.upper() for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if os.path.exists(f"{letter}:\\")}
-    return [f"{letter}:" for letter in "ABCDEFGHIJKLMNOPQRSTUVWXYZ" if letter not in used]
 
 
 def _format_command_for_display(parts: List[str]) -> str:
@@ -2768,7 +2473,7 @@ def _stop_chat_services() -> List[Dict[str, Any]]:
 
 
 def _cleanup_runtime_resources_sync() -> Dict[str, Any]:
-    aim_results = _dismount_all_aim_devices()
+    image_results = _images.close_all()
     try:
         _stop_everything_instance()
         everything_result = "已关闭"
@@ -2776,7 +2481,7 @@ def _cleanup_runtime_resources_sync() -> Dict[str, Any]:
         everything_result = f"清理失败：{exc}"
     chat_results = _stop_chat_services()
     return {
-        "aim": aim_results,
+        "images": image_results,
         "everything": everything_result,
         "hxy_chat": chat_results,
     }
@@ -2851,11 +2556,7 @@ def shutdown_cleanup():
     if process is not None and process.poll() is None:
         _stop_everything_instance()
     _stop_chat_services()
-    while _disk_mounts:
-        entry = _disk_mounts.pop()
-        device = entry.get("device_path")
-        if device:
-            _dismount_aim_device(device)
+    _images.close_all()
 
 
 atexit.register(shutdown_cleanup)
@@ -2890,7 +2591,7 @@ def get_tools(category: str = ""):
         {"id": 24, "name": "2048 助记词大全与自动补全", "desc": "输入钱包助记词残缺单词，本地 BIP39 2048 英文词表自动补全。", "icon": "key", "tag": "工具箱", "category": "cat-a"},
         {"id": 15, "name": "双图组合", "desc": "两张图片左右/上下拼接、透明叠加或差异对比，输出组合图。", "icon": "image", "tag": "工具箱", "category": "cat-a"},
         {"id": 16, "name": "GIF 动图分解", "desc": "把 GIF 按帧导出为 PNG/WebP/JPG，并生成帧清单报告。", "icon": "image", "tag": "工具箱", "category": "cat-a"},
-        {"id": 5, "name": "AIM 镜像挂载", "desc": "调用内置 Arsenal Image Mounter 挂载 E01、RAW、VMDK、VHDX 等镜像。", "icon": "disk", "tag": "磁盘与文件系统", "category": "cat-d"},
+        {"id": 5, "name": "镜像挂载", "desc": "用 Dissect 只读浏览镜像、导出文件或通过 Dokan 2 挂载盘符。", "icon": "disk", "tag": "磁盘与文件系统", "category": "cat-d"},
         {"id": 6, "name": "做题笔记", "desc": "本地 Markdown 笔记、双向链接和关系图谱。", "icon": "notebook", "tag": "笔记", "category": "cat-f"},
         {"id": 7, "name": "群聊", "desc": "内置 WebSocket 群聊服务，适合局域网多人实时文字交流。", "icon": "chat", "tag": "HXY_Chat", "category": "cat-g"},
         {"id": 8, "name": "单聊", "desc": "内置 WebRTC 单聊工具，通过本地信令服务建立点对点会话。", "icon": "message", "tag": "HXY_Chat", "category": "cat-g"},
@@ -2931,7 +2632,6 @@ class ConfigUpdate(BaseModel):
     language: Optional[str] = None
     home_background_image: Optional[str] = None
     home_background_opacity: Optional[int] = None
-    aim_cli_path: Optional[str] = None
 
 
 class NotebookSaveRequest(BaseModel):
@@ -3086,11 +2786,6 @@ def update_config(data: ConfigUpdate):
         patch["home_background_opacity"] = max(0, min(100, int(patch["home_background_opacity"])))
     if "home_background_image" in patch:
         patch["home_background_image"] = str(patch["home_background_image"]).strip()
-    if patch.get("aim_cli_path"):
-        candidate = Path(patch["aim_cli_path"])
-        if candidate.name.lower() != "aim_cli.exe" or not candidate.is_absolute() or not candidate.is_file():
-            raise HTTPException(400, "请选择已安装的 aim_cli.exe")
-        patch["aim_cli_path"] = str(candidate.resolve())
     config.update(patch)
     save_config(config)
     return {"status": "success", "config": config}
@@ -4273,19 +3968,30 @@ class DiskImageInfoRequest(BaseModel):
     image_path: str
 
 
-class DiskImageMountRequest(BaseModel):
-    image_path: str
+class DiskImageMountRequest(DiskImageInfoRequest):
     read_only: bool = True
-    fake_signature: bool = True
-    stage_to_local: bool = False
-    timeout_seconds: int = 1800
+    drive_letter: str = ""
 
 
-class DiskImageDismountRequest(BaseModel):
-    image_path: str = ""
-    device_path: str = ""
-    strategy: str = "aim"
-    timeout_seconds: int = 300
+class DiskSessionRequest(BaseModel):
+    session_id: str
+
+
+class DiskListRequest(DiskSessionRequest):
+    path: str = ""
+    offset: int = 0
+
+
+class DiskAnalysisRequest(DiskListRequest):
+    action: str
+    query: str = ""
+    order: str = ""
+    category: str = ""
+
+
+class DiskExportRequest(DiskSessionRequest):
+    path: str
+    output: str
 
 
 def _safe_read_text(path: Path, max_bytes: int = 512 * 1024) -> str:
@@ -4960,227 +4666,60 @@ def _scan_mobile_backup(root: Path, requested_system: str, max_files: int) -> Di
     }
 
 
-@app.get("/api/disk/aim/status")
-def disk_aim_status():
-    exe = _find_aim_cli()
-    if not exe:
-        return {
-            "available": False,
-            "admin": _is_process_elevated(),
-            "adapter_ready": False,
-            "root": str(AIM_ROOT),
-            "exe": "",
-            "mounted": _disk_mounts,
-            "message": "请安装官方 Arsenal Image Mounter，并选择其 aim_cli.exe。",
-        }
-    admin = _is_process_elevated()
-    adapter_ready = _has_aim_adapter()
-    message = "Arsenal Image Mounter 已就绪"
-    if not admin:
-        message = "已找到 AIM。请以管理员身份运行 HXY，再启动挂载。"
-    elif not adapter_ready:
-        message = "已找到 AIM。请先安装或加载 Arsenal 虚拟 SCSI 驱动。"
-    known_devices = _aim_known_devices(exe)
-    if known_devices:
-        _disk_mounts[:] = [
-            item for item in _disk_mounts
-            if item.get("device_path") and item.get("device_path") in known_devices
-        ]
-    else:
-        _disk_mounts.clear()
-    mounted = list(_disk_mounts)
-    tracked_devices = {item.get("device_path") for item in mounted}
-    for device in known_devices:
-        if device and device not in tracked_devices:
-            disk_match = re.search(r"PhysicalDrive(\d+)", device, re.IGNORECASE)
-            disk_number = int(disk_match.group(1)) if disk_match else None
-            mounted.append({
-                "image_path": "",
-                "device_path": device,
-                "strategy": "aim",
-                "provider": "auto",
-                "read_only": True,
-                "drive_letter": "",
-                "volumes": _volumes_for_disk_number(disk_number),
-                "mounted_at": None,
-            })
-    return {
-        "available": True,
-        "admin": admin,
-        "adapter_ready": adapter_ready,
-        "root": str(exe.parent),
-        "exe": str(exe),
-        "mounted": mounted,
-        "list_output": _aim_list_output(exe),
-        "message": message,
-    }
+def _disk_call(fn, *args):
+    try:
+        return fn(*args)
+    except (ValueError, OSError) as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/disk/status")
+def disk_status():
+    return _images.status()
 
 
 @app.get("/api/disk/drives")
 def disk_drives():
-    drives = [drive for drive in _available_drive_letters() if drive[:1].upper() not in {"A", "B", "C"}]
-    preferred = next((drive for drive in ["M:", "N:", "P:", "Q:", "R:", "S:", "T:", "Z:"] if drive in drives), drives[0] if drives else "")
-    return {"available_drives": drives, "default": preferred}
+    drives = free_letters()
+    return {"available_drives": drives, "default": drives[0] if drives else ""}
 
 
 @app.post("/api/disk/image-info")
 def disk_image_info(req: DiskImageInfoRequest):
-    image_path = req.image_path.strip()
-    if not os.path.isfile(image_path):
+    path = _disk_call(local_path, req.image_path)
+    if not path.is_file():
         raise HTTPException(400, "镜像文件不存在")
-    ext = Path(image_path).suffix.lower().lstrip(".") or "unknown"
-    size = os.path.getsize(image_path)
-    provider = _aim_provider_for_image(image_path)
-    supported = Path(image_path).suffix.lower() in {
-        ".e01", ".ex01", ".s01", ".l01", ".raw", ".img", ".dd", ".001",
-        ".vmdk", ".vhd", ".vhdx", ".vdi", ".qcow", ".qcow2", ".aff", ".aff4", ".iso",
-    }
-    return {
-        "path": os.path.abspath(image_path),
-        "format": ext,
-        "size": size,
-        "size_human": _fmt_size(size),
-        "strategy": "aim",
-        "provider": provider,
-        "mountable": supported and _find_aim_cli() is not None,
-        "error": "" if supported else f"暂不支持的格式：.{ext}",
-    }
+    size = path.stat().st_size
+    return {"path": str(path), "format": path.suffix.lower().lstrip("."),
+            "size": size, "size_human": _fmt_size(size), "provider": "Dissect", "read_only": True}
 
 
-@app.post("/api/disk/aim/mount")
-def disk_aim_mount(req: DiskImageMountRequest):
-    exe = _ensure_aim_available()
-    image_path = req.image_path.strip()
-    if not os.path.isfile(image_path):
-        raise HTTPException(400, "镜像文件不存在")
-    if sys.platform != "win32":
-        raise HTTPException(400, "AIM 挂载只支持 Windows")
-    if not _is_process_elevated():
-        raise HTTPException(400, "AIM 挂载需要管理员权限，请用管理员身份启动本软件")
-    source_path = os.path.abspath(image_path)
-    mount_path = source_path
-    staging_dir: Optional[Path] = None
-
-    aim_args = ["--mount", "--online", "--background", "--readonly" if req.read_only else "--writable"]
-    if req.fake_signature:
-        aim_args.append("--fakesig")
-
-    if req.stage_to_local:
-        staging_dir = AIM_STAGING_ROOT / uuid.uuid4().hex
-        mount_path = str(staging_dir / Path(source_path).name)
-        script = "\n".join([
-            "[Console]::OutputEncoding = [System.Text.Encoding]::UTF8",
-            "$OutputEncoding = [System.Text.Encoding]::UTF8",
-            "$ErrorActionPreference = 'Stop'",
-            f"New-Item -ItemType Directory -Force -LiteralPath {_ps_quote(str(staging_dir))} | Out-Null",
-            "Write-Output '镜像位于 VC/虚拟盘/网络盘时，先复制到本地临时目录以便 AIM 驱动访问。'",
-            f"Copy-Item -LiteralPath {_ps_quote(source_path)} -Destination {_ps_quote(mount_path)} -Force",
-            "Write-Output '本地临时副本已准备完成，开始调用 AIM 挂载。'",
-            f"& {_ps_quote(str(exe))} {' '.join(_ps_quote(arg) for arg in [*aim_args, f'--filename={mount_path}'])}",
-            "exit $LASTEXITCODE",
-        ])
-        cmd = _mountd_command(script)
-        display_command = (
-            f"Copy-Item {source_path} -> {mount_path}\n"
-            f"{exe} {' '.join([*aim_args, f'--filename={mount_path}'])}"
-        )
-        cwd = str(PROJECT_ROOT)
-    else:
-        cmd = [str(exe), *aim_args, f"--filename={mount_path}"]
-        display_command = ""
-        cwd = str(exe.parent)
-
-    def on_success(task):
-        disk_number = _find_aim_disk_number()
-        device_path = f"\\\\?\\PhysicalDrive{disk_number}" if disk_number is not None else ""
-        if not device_path:
-            devices = _aim_known_devices(exe)
-            device_path = devices[-1] if devices else ""
-            disk_match = re.search(r"PhysicalDrive(\d+)", device_path, re.IGNORECASE)
-            disk_number = int(disk_match.group(1)) if disk_match else None
-        entry = {
-            "image_path": source_path,
-            "mounted_source_path": mount_path,
-            "device_path": device_path,
-            "strategy": "aim",
-            "provider": "auto",
-            "read_only": req.read_only,
-            "staged": req.stage_to_local,
-            "drive_letter": "",
-            "volumes": _volumes_for_disk_number(disk_number),
-            "mounted_at": time.time(),
-        }
-        _disk_mounts[:] = [item for item in _disk_mounts if item.get("image_path") != entry["image_path"]]
-        _disk_mounts.append(entry)
-        return {"output": device_path, "mounted": entry}
-
-    return _start_process_task(
-        "disk.aim.mount",
-        cmd,
-        cwd,
-        max(10, min(req.timeout_seconds, 7200)),
-        display_command=display_command,
-        output_dir="",
-        on_success=on_success,
-        output_encoding="utf-8" if req.stage_to_local else _windows_console_encoding(),
-    )
+@app.post("/api/disk/mount")
+def disk_mount(req: DiskImageMountRequest):
+    if not req.read_only:
+        raise HTTPException(400, "仅支持只读方式打开镜像")
+    return _disk_call(_images.mount, req.image_path, req.drive_letter)
 
 
-@app.post("/api/disk/aim/dismount")
-def disk_aim_dismount(req: DiskImageDismountRequest):
-    exe = _ensure_aim_available()
-    image_path = os.path.abspath(req.image_path) if req.image_path else ""
-    device_path = req.device_path.strip()
-    mounted: Optional[Dict[str, Any]] = None
-    if not device_path and image_path:
-        mounted = next((item for item in _disk_mounts if item.get("image_path") == image_path), None)
-        if mounted:
-            device_path = mounted.get("device_path") or ""
-    if not device_path:
-        devices = _aim_known_devices(exe)
-        device_path = devices[-1] if devices else ""
-    if not device_path:
-        if image_path:
-            removed = [item for item in _disk_mounts if item.get("image_path") == image_path]
-            for item in removed:
-                _remove_aim_staging_for(item)
-            _disk_mounts[:] = [item for item in _disk_mounts if item.get("image_path") != image_path]
-        else:
-            stale = list(_disk_mounts)
-            for item in stale:
-                _remove_aim_staging_for(item)
-            _disk_mounts.clear()
-        return {
-            "task_id": "",
-            "kind": "disk.aim.dismount",
-            "status": "completed",
-            "command": f"{exe} --list",
-            "cwd": str(exe.parent),
-            "stdout": "未检测到可卸载的 AIM 虚拟磁盘，已清理软件中的过期挂载记录。\n",
-            "stderr": "",
-            "log": "未检测到可卸载的 AIM 虚拟磁盘，已清理软件中的过期挂载记录。\n",
-            "returncode": 0,
-            "output_dir": "",
-            "output": "",
-            "cancel_requested": False,
-            "created_at": time.time(),
-            "updated_at": time.time(),
-        }
-    cmd = [str(exe), f"--dismount={device_path}", "--force"]
+@app.post("/api/disk/list")
+def disk_list(req: DiskListRequest):
+    return _disk_call(_images.listing, req.session_id, req.path, req.offset)
 
-    def on_success(task):
-        if image_path:
-            removed = [item for item in _disk_mounts if item.get("image_path") == image_path]
-            for item in removed:
-                _remove_aim_staging_for(item)
-            _disk_mounts[:] = [item for item in _disk_mounts if item.get("image_path") != image_path]
-        else:
-            for item in list(_disk_mounts):
-                _remove_aim_staging_for(item)
-            _disk_mounts.clear()
-        return {"output": device_path}
 
-    return _start_process_task("disk.aim.dismount", cmd, str(exe.parent), max(10, min(req.timeout_seconds, 1800)), output_dir=device_path, on_success=on_success, output_encoding=_windows_console_encoding())
+@app.post("/api/disk/analysis")
+def disk_analysis(req: DiskAnalysisRequest):
+    return _disk_call(_images.analyze, req.session_id, req.model_dump(exclude={"session_id"}))
+
+
+@app.post("/api/disk/export")
+def disk_export(req: DiskExportRequest):
+    return _disk_call(_images.export, req.session_id, req.path, req.output)
+
+
+@app.post("/api/disk/dismount")
+def disk_dismount(req: DiskSessionRequest):
+    _disk_call(_images.dismount, req.session_id)
+    return {"success": True}
 
 
 @app.post("/api/system/cleanup")

@@ -6,7 +6,7 @@ import { setDesktopDialogs, setLocalApiBase } from '../localApi'
 const filters: Record<string, DialogFilter[]> = {
   image: [{ name: '图片', extensions: ['jpg', 'jpeg', 'png', 'bmp', 'gif', 'webp', 'tif', 'tiff', 'avif'] }, { name: '所有文件', extensions: ['*'] }],
   sql: [{ name: 'SQL / TXT', extensions: ['sql', 'txt'] }, { name: '所有文件', extensions: ['*'] }],
-  disk: [{ name: '磁盘镜像', extensions: ['e01', 'ex01', 's01', 'l01', 'raw', 'img', 'dd', '001', 'vmdk', 'vhd', 'vhdx', 'vdi', 'qcow', 'qcow2', 'aff', 'aff4', 'iso'] }, { name: '所有文件', extensions: ['*'] }],
+  disk: [{ name: '磁盘镜像', extensions: ['e01', 's01', 'raw', 'img', 'dd', '001', 'vmdk', 'vhd', 'vhdx', 'vdi', 'qcow', 'qcow2'] }, { name: '所有文件', extensions: ['*'] }],
 }
 
 async function pickFile(kind = 'any') {

@@ -15,7 +15,7 @@ export const catalog = [
   { id: 'gif-extract', name: 'GIF 动图分解', description: '导出 GIF 的各帧和帧清单', icon: Film, group: 'image', local: false, legacyId: 16 },
   { id: 'lsb', name: 'LSB 提取', description: '读取图片低位通道中的数据', icon: Binary, group: 'image', local: false, legacyId: 9 },
   { id: 'global-search', name: '全局搜索', description: '按名称、类型和位置查找本地文件', icon: Search, group: 'files', local: false, legacyId: 18 },
-  { id: 'aim-mount', name: 'AIM 镜像挂载', description: '使用 Arsenal Image Mounter 挂载磁盘镜像', icon: HardDrive, group: 'files', local: false, legacyId: 5 },
+  { id: 'aim-mount', name: '镜像挂载', description: '只读挂载、文件预览、全盘搜索、时间线与哈希校验', icon: HardDrive, group: 'files', local: false, legacyId: 5 },
   { id: 'notebook', name: '做题笔记', description: '本地 Markdown 笔记、双向链接和关系图谱', icon: BookOpen, group: 'files', local: false, legacyId: 6 },
   { id: 'group-chat', name: '群聊', description: '通过局域网 WebSocket 服务进行多人聊天', icon: MessagesSquare, group: 'service', local: false, legacyId: 7 },
   { id: 'single-chat', name: '单聊', description: '通过信令服务建立 WebRTC 会话', icon: MessageCircle, group: 'service', local: false, legacyId: 8 },

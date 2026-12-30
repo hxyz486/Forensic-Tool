@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RUNTIME_DEPS = (
     'fastapi', 'uvicorn', 'websockets', 'pillow', 'numpy', 'matplotlib',
     'opencv-python', 'click',
+    'dissect.target', 'dissect.fat', 'dissect.extfs', 'dissect.xfs', 'dissect.btrfs',
     'python-multipart', 'llama-cpp-python', 'tzdata',
 )
 SKIP_FILES = {'.ds_store', 'thumbs.db', '.gitignore'}

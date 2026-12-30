@@ -14,3 +14,8 @@ httpx
 python-multipart
 openpyxl
 llama-cpp-python==0.3.16
+dissect.target==3.25.1
+dissect.fat==3.13
+dissect.extfs==3.15
+dissect.xfs==3.13
+dissect.btrfs==1.10
