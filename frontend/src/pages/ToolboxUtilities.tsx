@@ -1,3 +1,4 @@
+import { IntegerInput } from '../IntegerInput'
 import { API_BASE, waitForNativeApi } from '../localApi'
 import { WorkspaceHeader } from '../WorkspaceHeader'
 import { useEffect, useMemo, useRef, useState, type DragEvent } from 'react'
@@ -1814,7 +1815,7 @@ export default function ToolboxUtilities({ onBack, mode, embedded = false }: Pro
             <div className="param-row">
               <div className="param-item">
                 <label>每个输入候选数</label>
-                <input className="jinp" type="number" min="1" max="120" value={mnemonicLimit} onChange={event => setMnemonicLimit(event.target.value)} />
+                <IntegerInput className="jinp" max={120} value={mnemonicLimit} onValue={setMnemonicLimit} />
               </div>
               <div className="param-item">
                 <label>本地词表</label>

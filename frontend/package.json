@@ -1,7 +1,7 @@
 {
   "name": "hxy-toolbox",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.2.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "scripts": {
@@ -11,28 +11,15 @@
     "desktop:build": "tauri build --no-bundle"
   },
   "dependencies": {
-    "@codemirror/autocomplete": "^6.20.4",
-    "@codemirror/commands": "^6.11.2",
-    "@codemirror/lang-markdown": "^6.5.3",
-    "@codemirror/language": "^6.13.1",
-    "@codemirror/search": "^6.7.3",
-    "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.5",
-    "@lezer/highlight": "^1.2.5",
     "@shoelace-style/shoelace": "^2.20.1",
     "@tauri-apps/api": "^2.13.0",
     "@tauri-apps/plugin-dialog": "^2.9.0",
-    "d3-force": "^3.0.1",
     "lucide-react": "^1.89.0",
     "react": "^18.3.1",
-    "react-dom": "^18.3.1",
-    "react-markdown": "^10.1.0",
-    "remark-gfm": "^4.0.1",
-    "unist-util-visit": "^5.2.0"
+    "react-dom": "^18.3.1"
   },
   "devDependencies": {
     "@tauri-apps/cli": "^2.13.0",
-    "@types/d3-force": "^3.0.10",
     "@types/react": "^18.3.12",
     "@types/react-dom": "^18.3.1",
     "@vitejs/plugin-react": "^4.3.3",

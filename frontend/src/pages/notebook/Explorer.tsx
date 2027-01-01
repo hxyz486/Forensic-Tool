@@ -31,7 +31,7 @@ export const Tree = memo(function Tree({ tree, expanded, path, folder, toggle, o
           aria-current={node.path === path || (dir && node.path === folder)}
           aria-expanded={dir ? show : undefined} onClick={() => dir ? toggle(node.path) : open(node.path)}>
           <Icon size={15} /><span>{dir ? node.name : title(node.name)}</span>
-          {/\.txt$/i.test(node.name) && <small>TXT</small>}
+          {!dir && !/\.txt$/i.test(node.name) && <small>.{node.name.split('.').pop()}</small>}
         </button>
         <button aria-label={'更多操作 ' + node.name} onClick={e => menu(e, node)}><MoreHorizontal size={15} /></button>
       </div>

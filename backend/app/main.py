@@ -59,12 +59,15 @@ def _resource_root() -> Path:
 APP_BASE_ROOT = _app_base_root()
 PROJECT_ROOT = _resource_root()
 DESKTOP_DATA_ROOT = Path(value) if (value := os.environ.get("HXY_DESKTOP_DATA")) else None
-USER_OUTPUT_ROOT = (DESKTOP_DATA_ROOT or APP_BASE_ROOT) / "output" if DESKTOP_DATA_ROOT or getattr(sys, "frozen", False) else PROJECT_ROOT / "outputs"
-USER_TMP_ROOT = (DESKTOP_DATA_ROOT or APP_BASE_ROOT) / "tmp" if DESKTOP_DATA_ROOT or getattr(sys, "frozen", False) else PROJECT_ROOT / "runtime"
-CONFIG_FILE = DESKTOP_DATA_ROOT / "config.json" if DESKTOP_DATA_ROOT else PROJECT_ROOT / "config.json"
+# A local launcher can keep personal data outside the source checkout.
+LOCAL_ROOT = Path(os.environ.get("HXY_LOCAL_ROOT", PROJECT_ROOT))
+USER_OUTPUT_ROOT = (DESKTOP_DATA_ROOT or APP_BASE_ROOT) / "output" if DESKTOP_DATA_ROOT or getattr(sys, "frozen", False) else LOCAL_ROOT / "outputs"
+USER_TMP_ROOT = (DESKTOP_DATA_ROOT or APP_BASE_ROOT) / "tmp" if DESKTOP_DATA_ROOT or getattr(sys, "frozen", False) else LOCAL_ROOT / "runtime"
+CONFIG_ROOT = DESKTOP_DATA_ROOT or (LOCAL_ROOT / "data" if LOCAL_ROOT != PROJECT_ROOT else PROJECT_ROOT)
+CONFIG_FILE = CONFIG_ROOT / "config.json"
 IMAGE_THUMBNAIL_ROOT = USER_TMP_ROOT / "image_thumbnails"
 GAPS_ROOT = PROJECT_ROOT / "toolbox" / "gaps-main"
-NOTEBOOK_ROOT = (DESKTOP_DATA_ROOT or PROJECT_ROOT) / "notebook"
+NOTEBOOK_ROOT = (DESKTOP_DATA_ROOT or LOCAL_ROOT) / "notebook"
 NOTEBOOK_DEFAULT_ROOT = NOTEBOOK_ROOT / "your_notebook"
 HXY_CHAT_ROOT = PROJECT_ROOT / "toolbox" / "HXY_Chat"
 HXY_GROUP_CHAT_ROOT = HXY_CHAT_ROOT / "group-chat"
@@ -209,8 +212,8 @@ EXIF_LABELS = {
 }
 app = FastAPI(
     title="HXY 工具箱",
-    version="1.1.1",
-    description="源码 https://github.com/hxyz486/Forensic-Tool/tree/v1.1.1",
+    version="1.2.0",
+    description="源码 https://github.com/hxyz486/Forensic-Tool/tree/v1.2.0",
     license_info={"name": "AGPL-3.0-only", "identifier": "AGPL-3.0-only"},
 )
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_credentials=True, allow_methods=["*"], allow_headers=["*"])
@@ -309,7 +312,8 @@ def _read_notebook_text(path: Path) -> tuple[str, str]:
         payload = path.read_bytes()
     except OSError as exc:
         raise HTTPException(400, f"读取笔记失败：{exc}") from exc
-    for encoding in ("utf-8-sig", "utf-16", "gb18030"):
+    encodings = ("utf-16",) if payload.startswith((b"\xff\xfe", b"\xfe\xff")) else ("utf-8-sig", "gb18030")
+    for encoding in encodings:
         try:
             return payload.decode(encoding), encoding
         except UnicodeDecodeError:
@@ -325,35 +329,6 @@ def _note_files(root: Path):
             pending.extend(reversed(node["children"]))
         else:
             yield node
-
-
-def _note_metadata(text: str):
-    links, tags = {}, {}
-    fence = ""
-    for line in text.splitlines():
-        marker = re.match(r"^ {0,3}(`{3,}|~{3,})", line)
-        if marker:
-            if not fence:
-                fence = marker[1]
-            elif marker[1].startswith(fence):
-                fence = ""
-            continue
-        if fence:
-            continue
-        line = re.sub(r"`[^`]*`", " ", line)
-        for match in re.finditer(r"(?<!\\)\[\[([^\[\]|#\n]+)(?:[|#][^\]\n]*)?\]\]", line):
-            target = match[1].strip()
-            if target and not target.lower().endswith((".png", ".jpg", ".jpeg", ".webp", ".gif")):
-                links[target] = None
-        for match in re.finditer(r"(?<![\w/])#([\w/-]+)", line):
-            if not match[1].isdigit():
-                tags[match[1]] = None
-    return {"links": list(links), "tags": list(tags)}
-
-
-@lru_cache(maxsize=8192)
-def _indexed_note(path: Path, modified_ns: int, size: int):
-    return _note_metadata(_read_notebook_text(path)[0])
 
 
 _NOTE_SAVE_LOCK = threading.Lock()
@@ -2592,7 +2567,7 @@ def get_tools(category: str = ""):
         {"id": 15, "name": "双图组合", "desc": "两张图片左右/上下拼接、透明叠加或差异对比，输出组合图。", "icon": "image", "tag": "工具箱", "category": "cat-a"},
         {"id": 16, "name": "GIF 动图分解", "desc": "把 GIF 按帧导出为 PNG/WebP/JPG，并生成帧清单报告。", "icon": "image", "tag": "工具箱", "category": "cat-a"},
         {"id": 5, "name": "镜像挂载", "desc": "用 Dissect 只读浏览镜像、导出文件或通过 Dokan 2 挂载盘符。", "icon": "disk", "tag": "磁盘与文件系统", "category": "cat-d"},
-        {"id": 6, "name": "做题笔记", "desc": "本地 Markdown 笔记、双向链接和关系图谱。", "icon": "notebook", "tag": "笔记", "category": "cat-f"},
+        {"id": 6, "name": "做题笔记", "desc": "本地 TXT 纯文本笔记、每日日记和全文搜索。", "icon": "notebook", "tag": "笔记", "category": "cat-f"},
         {"id": 7, "name": "群聊", "desc": "内置 WebSocket 群聊服务，适合局域网多人实时文字交流。", "icon": "chat", "tag": "HXY_Chat", "category": "cat-g"},
         {"id": 8, "name": "单聊", "desc": "内置 WebRTC 单聊工具，通过本地信令服务建立点对点会话。", "icon": "message", "tag": "HXY_Chat", "category": "cat-g"},
         {"id": 22, "name": "MCP 服务", "desc": "自动生成 Codex、Cline、Claude Desktop 可复制的 MCP 配置，并提供 HXY 工具调用桥接说明。", "icon": "plug", "tag": "AI", "category": "cat-ai"},
@@ -2798,7 +2773,7 @@ def notebook_status():
         "root": str(NOTEBOOK_ROOT),
         "vault": str(root),
         "name": root.name,
-        "editor": "markdown",
+        "editor": "txt",
         "message": "做题笔记已就绪",
     }
 
@@ -2840,50 +2815,6 @@ def notebook_read(path: str = ""):
         "revision": str(stat.st_mtime_ns),
         "size": stat.st_size,
     }
-
-
-@app.get("/api/notebook/index")
-def notebook_index():
-    root = _ensure_notebook_ready()
-    notes = {}
-    for node in _note_files(root):
-        try:
-            notes[node["path"]] = _indexed_note(root / node["path"], node["modified_ns"], node["size"])
-        except (HTTPException, OSError):
-            continue
-    return notes
-
-
-@app.get("/api/notebook/image")
-def notebook_image(path: str):
-    if Path(path).drive or path.startswith(("/", "\\")) or ":" in path:
-        raise HTTPException(400, "仅支持库内相对路径")
-    target = _notebook_path(path)
-    if not target.is_file() or target.suffix.lower() not in {".png", ".jpg", ".jpeg", ".webp", ".gif"}:
-        raise HTTPException(404, "找不到图片")
-    return FileResponse(target, headers={"X-Content-Type-Options": "nosniff"})
-
-
-@app.post("/api/notebook/paste")
-async def notebook_paste(request: Request, parent: str = ""):
-    directory = _notebook_path(parent)
-    if not directory.is_dir():
-        raise HTTPException(404, "笔记目录不存在")
-    payload = bytearray()
-    async for chunk in request.stream():
-        if len(payload) + len(chunk) > 20 * 1024 * 1024:
-            raise HTTPException(413, "粘贴图片不能超过 20 MB")
-        payload.extend(chunk)
-    try:
-        with Image.open(io.BytesIO(payload), formats=["PNG", "JPEG", "GIF", "WEBP"]) as image:
-            suffix = image.format.lower()
-            image.verify()
-    except (OSError, ValueError, SyntaxError, Image.DecompressionBombError) as exc:
-        raise HTTPException(400, "无效的图片") from exc
-    target = directory / f"image-{uuid.uuid4().hex}.{suffix}"
-    with target.open("xb") as output:
-        output.write(payload)
-    return {"name": target.name}
 
 
 @app.get("/api/notebook/search")
@@ -2933,14 +2864,17 @@ def notebook_save(data: NotebookSaveRequest):
         "modified_ns": stat.st_mtime_ns,
         "revision": str(stat.st_mtime_ns),
         "size": stat.st_size,
-        "metadata": _note_metadata(data.content),
     }
 
 
 @app.post("/api/notebook/create")
 def notebook_create(data: NotebookCreateRequest):
     item_type = "folder" if data.type == "folder" else "file"
-    name = _notebook_clean_name(data.name, ".md" if item_type == "file" else "")
+    name = _notebook_clean_name(data.name)
+    if item_type == "file" and Path(name).suffix.lower() != ".txt":
+        if Path(name).suffix.lower() in NOTEBOOK_TEXT_SUFFIXES:
+            name = Path(name).stem
+        name += ".txt"
     parent = _notebook_path(data.parent)
     if not parent.exists() or not parent.is_dir():
         raise HTTPException(400, "父目录不存在")
@@ -4780,10 +4714,11 @@ def _chat_client_page(kind: str, desktop_theme: str):
     client = _chat_service_spec(kind)["client"]
     if not client.is_file():
         raise HTTPException(404, "聊天页面不存在")
+    caret = (PROJECT_ROOT / "frontend/src/desktop/smoothCaret.js").read_text(encoding="utf-8")
+    document = client.read_text(encoding="utf-8").replace("</body>", f"<script>{caret}</script></body>", 1)
     if desktop_theme not in {"light", "dark"}:
-        return FileResponse(client)
+        return HTMLResponse(document)
     theme = (HXY_CHAT_ROOT / "desktop-theme.html").read_text(encoding="utf-8")
-    document = client.read_text(encoding="utf-8")
     document = document.replace('<html lang="zh-CN">', f'<html lang="zh-CN" data-desk-theme="{desktop_theme}">', 1)
     return HTMLResponse(document.replace("</head>", theme + "\n</head>", 1))
 

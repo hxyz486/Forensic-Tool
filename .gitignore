@@ -35,3 +35,16 @@ plugins/
 kernels/
 .playwright-mcp/
 data/*.db*
+
+# Local assets, notebook and chat history
+/HXY/
+/壁纸纪念册/
+/notebook/
+/toolbox/ArsenalImageMounter/
+/toolbox/everything/
+/toolbox/exiftool/
+/toolbox/ocr_barcode/
+/toolbox/translate/
+*.db
+*.db-wal
+*.db-shm

@@ -23,7 +23,7 @@ SKIP_FILES = {'.ds_store', 'thumbs.db', '.gitignore'}
 SKIP_DIRS = {'__pycache__', '.git', '.github', 'tests', 'test', 'node_modules', '.pytest_cache'}
 SKIP_SUFFIXES = {'.pyc', '.pyo', '.log', '.sqlite', '.sqlite3', '.db', '.db-shm', '.db-wal', '.pem', '.pfx', '.key'}
 ASSETS = (
-    'hxy.ico', 'HXY', '壁纸纪念册', 'backend', 'scripts/desktop_backend.py',
+    'hxy.ico', 'frontend/src/desktop/smoothCaret.js', 'HXY', '壁纸纪念册', 'backend', 'scripts/desktop_backend.py',
     'main.py', 'mcp_config_helper.py', 'mcp_server.py', 'LICENSE', 'THIRD_PARTY.md',
     'toolbox/everything', 'toolbox/exiftool/exiftool.exe', 'toolbox/exiftool/exiftool_files',
     'toolbox/gaps-main/gaps', 'toolbox/gaps-main/LICENSE',

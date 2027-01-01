@@ -65,7 +65,7 @@
 .desk-workbench-body { flex: 1; min-height: 0; min-width: 0; }
 .desk-workbench-body > :is(.vol-page, .jigsaw-page, .jpage, .disk-page, .mcp-service-page, .global-search-page) { margin: 0; padding: 0; border: 0; background: transparent; box-shadow: none; }
 .desk-tool-notebook .desk-workbench, .desk-tool-global-search .desk-workbench { height: 100%; }
-.desk-shell .desk-tool-notebook .notebook-page, .desk-shell .desk-tool-global-search .global-search-page { height: 100%; min-height: 0; }
+.desk-shell .desk-tool-global-search .global-search-page { height: 100%; min-height: 0; }
 .desk-tool-notebook .desk-workbench-header { margin: 0; padding: 10px 16px; }
 .desk-tool-notebook .desk-workbench-body { overflow: auto; }
 
@@ -85,7 +85,7 @@
 .desk-workbench .jcard h3, .desk-workbench .mcp-service-panel-head h2 { color: var(--desk-ink); font-size: 14px; font-weight: 660; }
 .desk-workbench :is(.jmeta, .toolbox-source-main, .toolbox-status-text, .mcp-service-card p, .mcp-service-panel-head p) { color: var(--desk-muted); }
 
-.desk-shell .desk-workbench :is(.jbtn, .jtab, .secondary-button, .mcp-service-panel-head button, .note-icon-btn, .note-actions button),
+.desk-shell .desk-workbench :is(.jbtn, .jtab, .secondary-button, .mcp-service-panel-head button),
 .desk-shell .desk-utility-page :is(.settings-button, .btn-font, .home-author-link) {
   min-height: 30px;
   border: 1px solid var(--desk-border);
@@ -98,7 +98,7 @@
   font-weight: 580;
   letter-spacing: normal;
 }
-.desk-shell .desk-workbench :is(.jbtn, .secondary-button, .mcp-service-panel-head button, .note-icon-btn, .note-actions button):hover:not(:disabled),
+.desk-shell .desk-workbench :is(.jbtn, .secondary-button, .mcp-service-panel-head button):hover:not(:disabled),
 .desk-shell .desk-utility-page :is(.settings-button, .btn-font, .home-author-link):hover:not(:disabled) { background: var(--desk-hover); border-color: var(--desk-border); color: var(--desk-ink); }
 /* The older standalone pages mark their gradient button themes as important. */
 .desk-shell .desk-workbench :is(.jbtn-primary, .jbtn-run, .jbtn-success):not(.jbtn-danger):not(.danger) {
@@ -110,9 +110,8 @@
 }
 .desk-shell .desk-workbench :is(.jbtn-danger, .jbtn.danger) { background: var(--desk-error-bg); color: var(--desk-error); border-color: var(--desk-error); }
 .desk-shell .desk-workbench :is(.jbtn-primary, .jbtn-run, .jbtn-success):hover:not(:disabled) { filter: brightness(1.09); }
-.desk-shell .desk-workbench :is(.note-sidebar, .note-main) button:focus-visible { outline: 2px solid var(--desk-accent); }
 
-.desk-shell .desk-workbench :is(.jinp, .jselect, .jlog, .zw-field textarea, .coord-field input, .coord-field textarea, .global-search-panel input, .global-search-panel select, .note-create-row input, .note-search-panel input),
+.desk-shell .desk-workbench :is(.jinp, .jselect, .jlog, .zw-field textarea, .coord-field input, .coord-field textarea, .global-search-panel input, .global-search-panel select),
 .desk-shell .desk-utility-page .settings-path {
   border: 1px solid var(--desk-border);
   border-radius: 5px;
@@ -178,15 +177,11 @@
 .desk-shell .desk-workbench :is(.toolbox-preview-summary-card, .toolbox-preview-section, .toolbox-preview-row, .toolbox-preview-badge) { color: var(--desk-ink); background: var(--desk-pane); border-color: var(--desk-line); border-radius: 5px; box-shadow: none; }
 .desk-shell .desk-workbench input:is([type='checkbox'], [type='radio']) { accent-color: var(--desk-accent); }
 
-.desk-shell .desk-workbench :is(.global-search-head, .global-search-indexbar, .note-sidebar-head, .note-tabbar) { background: var(--desk-rail); color: var(--desk-ink); border-color: var(--desk-line); box-shadow: none; }
-.desk-shell .desk-workbench :is(.global-search-row, .note-search-row) { color: var(--desk-ink); border-color: var(--desk-line); border-radius: 4px; background: transparent; box-shadow: none; }
-.desk-shell .desk-workbench :is(.global-search-row, .note-search-row):hover { background: var(--desk-hover); }
+.desk-shell .desk-workbench :is(.global-search-head, .global-search-indexbar) { background: var(--desk-rail); color: var(--desk-ink); border-color: var(--desk-line); box-shadow: none; }
+.desk-shell .desk-workbench :is(.global-search-row) { color: var(--desk-ink); border-color: var(--desk-line); border-radius: 4px; background: transparent; box-shadow: none; }
+.desk-shell .desk-workbench :is(.global-search-row):hover { background: var(--desk-hover); }
 .desk-shell .desk-workbench .global-search-row:is(.active, .selected) { background: var(--desk-accent-soft); color: var(--desk-accent); }
 .desk-shell .desk-workbench .global-search-name { color: var(--desk-ink); }
-.desk-shell .desk-workbench .notebook-page { color: var(--desk-ink); background: var(--desk-line); border: 0; border-radius: 0; box-shadow: none; }
-.desk-shell .desk-workbench .note-sidebar { background: var(--desk-rail); color: var(--desk-ink); border: 0; border-radius: 0; box-shadow: none; }
-.desk-shell .desk-workbench :is(.note-main, .note-editor-shell, .note-editor) { border-color: var(--desk-line); background: var(--desk-base); color: var(--desk-ink); box-shadow: none; }
-.desk-workbench .note-resizer { background: var(--desk-line); }
 
 .desk-shell .desk-workbench :is(.mcp-service-hero, .mcp-service-grid) { gap: 9px; }
 .desk-shell .desk-workbench :is(.mcp-service-card, .mcp-service-panel) { padding: 13px; }
@@ -212,11 +207,9 @@
   .desk-workbench-actions { justify-content: flex-start; }
 }
 
-.desk-shell .desk-workbench :is(.note-sidebar-head strong, .note-tab, .note-dialog-head h3, .note-dialog-field label) { color: var(--desk-ink); }
-.desk-shell .desk-workbench :is(.note-tab.is-dirty, .note-status.is-dirty) { color: var(--desk-accent); }
-.desk-shell .desk-workbench :is(.note-create-row, .note-search-panel, .note-status, .note-dialog-head, .note-dialog-actions) { border-color: var(--desk-line); background: var(--desk-rail); }
-.desk-shell .desk-workbench :is(.note-search-results button, .note-dialog-field input, .note-dialog-actions button, .note-dialog-close) { color: var(--desk-ink); background: var(--desk-base); border-color: var(--desk-border); box-shadow: none; }
-.desk-shell .desk-workbench :is(.note-search-results button, .note-context-menu button, .note-dialog-actions button):hover:not(:disabled) { background: var(--desk-hover); }
+.desk-shell .desk-workbench :is(.note-dialog-head h3, .note-dialog-field label) { color: var(--desk-ink); }
+.desk-shell .desk-workbench :is(.note-dialog-head, .note-dialog-actions) { border-color: var(--desk-line); background: var(--desk-rail); }
+.desk-shell .desk-workbench :is(.note-dialog-field input, .note-dialog-actions button, .note-dialog-close) { color: var(--desk-ink); background: var(--desk-base); border-color: var(--desk-border); box-shadow: none; }
+.desk-shell .desk-workbench :is(.note-context-menu button, .note-dialog-actions button):hover:not(:disabled) { background: var(--desk-hover); }
 .desk-shell .desk-workbench .note-dialog-actions button.primary { color: var(--desk-accent-on); background: var(--desk-accent-fill); border-color: var(--desk-accent-fill); }
 .desk-shell .desk-workbench :is(.note-dialog-actions button.danger, .note-context-menu button.danger) { color: var(--desk-error); background: var(--desk-error-bg); border-color: var(--desk-error); }
-.desk-shell .desk-workbench .note-resizer:hover { background: var(--desk-border); }

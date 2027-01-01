@@ -1,3 +1,4 @@
+import { IntegerInput } from '../IntegerInput'
 import { API_BASE, waitForNativeApi } from '../localApi'
 import { WorkspaceHeader } from '../WorkspaceHeader'
 import { useCallback, useEffect, useMemo, useState } from 'react'
@@ -312,11 +313,11 @@ export default function JigsawPuzzle({ onBack }: Props) {
           <div className="jrow">
             <div className="param-item">
               <label htmlFor="smart-jigsaw-width">目标宽度（像素）</label>
-              <input id="smart-jigsaw-width" className="jinp" type="number" min="1" max="16384" value={smartWidth} onChange={e => setSmartWidth(e.target.value)} placeholder="自动" disabled={smartRunning} />
+              <IntegerInput id="smart-jigsaw-width" className="jinp" max={16384} value={smartWidth} onValue={setSmartWidth} placeholder="自动" disabled={smartRunning} />
             </div>
             <div className="param-item">
               <label htmlFor="smart-jigsaw-height">目标高度（像素）</label>
-              <input id="smart-jigsaw-height" className="jinp" type="number" min="1" max="16384" value={smartHeight} onChange={e => setSmartHeight(e.target.value)} placeholder="自动" disabled={smartRunning} />
+              <IntegerInput id="smart-jigsaw-height" className="jinp" max={16384} value={smartHeight} onValue={setSmartHeight} placeholder="自动" disabled={smartRunning} />
             </div>
           </div>
           <p className="jmeta">留空按碎块尺寸还原，只填一边则等比例调整，两边都填则拉伸到指定尺寸。</p>
