@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BookOpen, CalendarDays, FilePlus2, FolderOpen, FolderPlus, PanelLeft, RefreshCw,
-  Save, Search, X, type LucideIcon } from 'lucide-react'
+import { CalendarDays, Check, FilePlus2, FileText, FolderOpen, FolderPlus, PanelLeft, RefreshCw,
+  Save, Search, X, Plus, ZoomIn, ZoomOut, Undo2, Redo2, NotebookPen, Maximize2, Minimize2,
+  TextSelect, Clock3, type LucideIcon } from 'lucide-react'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { isTauri } from '@tauri-apps/api/core'
 import { waitForNativeApi } from '../localApi'
 import { registerNotebookGuard } from './notebook/closeGuard'
-import { api, dirty, files, flush, parent, readNote, title, type NodeInfo, type Note } from './notebook/vault'
+import { api, dirty, files, flush, parent, readNote, type NodeInfo, type Note } from './notebook/vault'
 import { Picker, SearchPanel, Tree } from './notebook/Explorer'
+import { FindBar, Menus, Position } from './notebook/Notepad'
 import './notebook/notebook.css'
 
 type Dialog =
@@ -26,7 +28,12 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
   const [vault, setVault] = useState<Vault>()
   const [expanded, setExpanded] = useState(new Set<string>())
   const [folder, setFolder] = useState('')
-  const [side, setSide] = useState<'files' | 'search' | ''>('files')
+  const [side, setSide] = useState<'files' | 'search' | ''>('')
+  const [find, setFind] = useState(false)
+  const [zoom, setZoom] = useState(100)
+  const [wrap, setWrap] = useState(true)
+  const [zen, setZen] = useState(false)
+  const [showStatus, setShowStatus] = useState(true)
   const [width, setWidth] = useState(222)
   const [picker, setPicker] = useState(false)
   const [menu, setMenu] = useState<{ x: number; y: number; node: NodeInfo }>()
@@ -49,6 +56,7 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
   const notify = useCallback(() => render(v => v + 1), [])
 
   const focus = useCallback((tab?: Note) => {
+    setFind(false)
     setNote(tab)
     setMessage('')
     const directory = parent(tab?.path || '')
@@ -230,8 +238,8 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
       if (dialog.kind === 'create') {
         const data = await api<{ path: string }>('create', { type: dialog.itemType, name: dialog.value, parent: dialog.parent })
         setDialog(undefined)
-        if (dialog.itemType === 'file') { setSide('files'); await open(data.path) }
-        else { setFolder(data.path); setExpanded(old => new Set(old).add(dialog.parent).add(data.path)) }
+        if (dialog.itemType === 'file') await open(data.path)
+        else { setSide('files'); setFolder(data.path); setExpanded(old => new Set(old).add(dialog.parent).add(data.path)) }
       } else {
         const path = dialog.node.path
         const data = await api<{ path?: string }>(dialog.kind, { path, ...(dialog.kind === 'rename' ? { name: dialog.value } : {}) })
@@ -262,7 +270,7 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
     const now = new Date()
     const name = [now.getFullYear(), String(now.getMonth() + 1).padStart(2, '0'), String(now.getDate()).padStart(2, '0')].join('-')
     const today = ['.txt', '.md', '.markdown'].map(ext => entries.find(n => n.path.toLowerCase() === name + ext)).find(Boolean)
-    if (today?.path === doc) { editor.current?.focus(); return }
+    if (today && today.path === doc) { editor.current?.focus(); return }
     if (today) { void open(today.path); return }
     if (!vault) return
     void run(async () => {
@@ -275,17 +283,24 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
   useEffect(() => {
     if (!active) return
     function keys(e: KeyboardEvent) {
-      if (e.isComposing || busy) return
+      if (e.isComposing || busy || document.querySelector('.desk-search-dialog[open]')) return
       if (e.key === 'Escape') {
+        if (body.current?.querySelector('.nb-popup')) return
         if (dialog || menu || picker) { setDialog(undefined); setMenu(undefined); setPicker(false); setMessage('') }
+        else if (find) closeFind()
+        else if (zen) setZen(false)
         return
       }
-      if (!(e.ctrlKey || e.metaKey) || dialog || picker || document.querySelector('.desk-search-dialog[open]')) return
+      if (dialog || picker) return
+      if (e.key === 'F5' && note) { e.preventDefault(); insertTime(); return }
+      if (!(e.ctrlKey || e.metaKey)) return
       const shortcuts: Record<string, () => void> = {
         s: () => { if (note) void flush(note, notify) },
         o: () => setPicker(true), n: () => create(),
         w: () => { if (note) close(note) },
         'shift+f': () => setSide('search'),
+        f: openFind, '=': () => scale(10), 'shift++': () => scale(10),
+        '-': () => scale(-10), '0': () => scale(0),
       }
       const action = shortcuts[(e.shiftKey ? 'shift+' : '') + e.key.toLowerCase()]
       if (action) { e.preventDefault(); e.stopPropagation(); action() }
@@ -294,7 +309,31 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
     return () => window.removeEventListener('keydown', keys, true)
   })
 
-  return (<div className="nb" ref={body} aria-busy={busy}>
+  function openFind() {
+    if (!note) return
+    setFind(true)
+    body.current?.querySelector<HTMLInputElement>('.nb-find input')?.select()
+  }
+  function closeFind() { setFind(false); editor.current?.focus() }
+  function scale(delta: number) {
+    setZoom(old => delta ? Math.min(250, Math.max(60, old + delta)) : 100)
+    editor.current?.focus()
+  }
+  function edit(command: string, value?: string) {
+    editor.current?.focus()
+    // Chromium's native editing commands keep the textarea undo stack intact.
+    document.execCommand(command, false, value)
+  }
+  function insertTime() {
+    const now = new Date()
+    edit('insertText', now.toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' }) + ' ' + now.toLocaleDateString('zh-CN'))
+  }
+  function save() { if (note) void flush(note, notify) }
+  function toggleSide() { setSide(side ? '' : 'files') }
+  const status = message || (busy ? '处理中…' : !note ? '' : note.error ? '保存失败'
+    : note.saving ? '保存中…' : dirty(note) ? '未保存' : '已保存')
+
+  return (<div className="nb" ref={body} aria-busy={busy} data-zen={zen && active}>
     {side && <aside className="nb-side" style={{ width }}>
       <div className="nb-row">
         <strong>{side === 'files' ? '笔记' : '搜索'}</strong>
@@ -318,17 +357,54 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
     </aside>}
     <section className="nb-center">
       <div className="nb-bar">
-        <Icon icon={PanelLeft} label="切换文件列表" run={() => setSide(side ? '' : 'files')} />
-        <div className="nb-tabs">
-          {tabs.current.map(tab => <div key={tab.path} className="nb-tab" aria-current={tab === note}>
-            <button title={tab.path} onClick={() => void open(tab.path)}>{dirty(tab) ? '● ' : ''}{title(tab.path)}</button>
-            <button aria-label={'关闭 ' + tab.path} onClick={() => close(tab)}><X size={13} /></button>
+        <Icon icon={PanelLeft} label="切换文件列表" selected={!!side} run={toggleSide} />
+        <div className="nb-tabs" onWheel={e => { if (e.deltaY) e.currentTarget.scrollLeft += e.deltaY }}>
+          {tabs.current.map(tab => <div key={tab.id} className="nb-tab" aria-current={tab === note}>
+            <button title={tab.path} onClick={() => tab === note ? editor.current?.focus() : void open(tab.path)}>
+              <FileText size={15} /><span>{tab.path.split('/').pop()}</span>
+            </button>
+            <button aria-label={'关闭 ' + tab.path} className={dirty(tab) ? 'nb-dirty' : ''} onClick={() => close(tab)}><X size={14} /></button>
           </div>)}
         </div>
+        <Icon icon={Plus} label="新建笔记 Ctrl+N" run={() => create()} />
         <div className="nb-grow" />
         <button className="nb-today" onClick={daily} disabled={!vault}><CalendarDays size={16} />今天的日记</button>
-        <Icon icon={Save} label="保存 Ctrl+S" run={() => { if (note) void flush(note, notify) }} />
+        <Icon icon={zen ? Minimize2 : Maximize2} label={zen ? '退出专注模式 Esc' : '专注模式'} run={() => setZen(!zen)} />
       </div>
+      <div className="nb-toolbar">
+        <Menus items={{
+          文件: [
+            { label: '新建笔记', icon: FilePlus2, shortcut: 'Ctrl+N', run: () => create() },
+            { label: '打开笔记', icon: FileText, shortcut: 'Ctrl+O', run: () => setPicker(true) },
+            { label: '打开文件夹', icon: FolderOpen, run: chooseVault },
+            { label: '新建文件夹', icon: FolderPlus, run: () => create('folder') }, null,
+            { label: '保存', icon: Save, shortcut: 'Ctrl+S', disabled: !note, run: save },
+            { label: '关闭标签页', icon: X, shortcut: 'Ctrl+W', disabled: !note, run: () => { if (note) close(note) } },
+          ],
+          编辑: [
+            { label: '撤销', icon: Undo2, shortcut: 'Ctrl+Z', disabled: !note, run: () => edit('undo') },
+            { label: '重做', icon: Redo2, shortcut: 'Ctrl+Y', disabled: !note, run: () => edit('redo') }, null,
+            { label: '查找', icon: Search, shortcut: 'Ctrl+F', disabled: !note, run: openFind },
+            { label: '搜索所有笔记', shortcut: 'Ctrl+Shift+F', run: () => setSide('search') }, null,
+            { label: '全选', icon: TextSelect, shortcut: 'Ctrl+A', disabled: !note, run: () => { editor.current?.focus(); editor.current?.select() } },
+            { label: '时间和日期', icon: Clock3, shortcut: 'F5', disabled: !note, run: insertTime },
+          ],
+          查看: [
+            { label: '放大', icon: ZoomIn, shortcut: 'Ctrl++', disabled: zoom >= 250, run: () => scale(10) },
+            { label: '缩小', icon: ZoomOut, shortcut: 'Ctrl+−', disabled: zoom <= 60, run: () => scale(-10) },
+            { label: '恢复默认缩放', shortcut: 'Ctrl+0', run: () => scale(0) }, null,
+            { label: '自动换行', checked: wrap, run: () => setWrap(!wrap) },
+            { label: '状态栏', checked: showStatus, run: () => setShowStatus(!showStatus) },
+            { label: '文件列表', checked: !!side, run: toggleSide },
+            { label: '专注模式', checked: zen, run: () => setZen(!zen) },
+          ],
+        }} />
+        <div className="nb-grow" />
+        <Icon icon={FolderOpen} label="打开笔记 Ctrl+O" run={() => setPicker(true)} />
+        <Icon icon={Search} label="查找 Ctrl+F" run={note ? openFind : () => setSide('search')} />
+        <Icon icon={Save} label="保存 Ctrl+S" run={save} />
+      </div>
+      {find && note && <FindBar editor={editor} close={closeFind} />}
       {note?.error && <div className="nb-warning" role="alert">{note.error}
         {note.conflict ? <>
           <button onClick={() => { if (confirm('放弃此标签的修改并读取磁盘版本？')) void run(() => open(doc, true), false) }}>重新加载</button>
@@ -337,22 +413,25 @@ export default function NotebookWorkbench({ active }: { active: boolean; onBack:
       </div>}
       {tabs.current.map(tab => <textarea key={tab.id} ref={tab === note ? editor : null}
         hidden={tab !== note} className="nb-text" aria-label={tab.path} spellCheck={false}
+        wrap={wrap ? 'soft' : 'off'} style={{ fontSize: 'calc((var(--font-size-base) + 2px) * ' + zoom / 100 + ')' }}
         defaultValue={tab.saved} placeholder="开始记录…"
         onCompositionStart={() => clearTimeout(tab.timer)}
         onCompositionEnd={e => change(tab, e.currentTarget.value, false)}
         onChange={e => change(tab, e.target.value, (e.nativeEvent as InputEvent).isComposing)}
       />)}
       {!note && <div className="nb-empty">
-        <BookOpen size={34} /><h2>{vault?.name || '做题笔记'}</h2>
-        <button onClick={daily}>今天的日记</button>
-        <button onClick={() => create()}>新建笔记 <kbd>Ctrl N</kbd></button>
-        <button onClick={() => setPicker(true)}>打开笔记 <kbd>Ctrl O</kbd></button>
-        <button onClick={chooseVault}>打开笔记文件夹</button>
+        <NotebookPen size={40} strokeWidth={1.4} />
+        <h2>做题笔记</h2>
+        <button onClick={() => create()}><FilePlus2 size={17} />新建笔记 <kbd>Ctrl + N</kbd></button>
+        <button onClick={() => setPicker(true)}><FileText size={17} />打开笔记 <kbd>Ctrl + O</kbd></button>
+        <button onClick={chooseVault} title={vault?.vault}><FolderOpen size={17} />打开文件夹</button>
       </div>}
-      <footer><span role="status" title={message}>{message || (busy ? '处理中…' : note ?
-        note.error ? '保存失败' : note.saving ? '保存中…' : dirty(note) ? '未保存' : '已保存' : '')}</span>
-        {note && <><span title={doc}>{doc}</span><span>纯文本</span></>}
-      </footer>
+      {(showStatus || message) && <footer>
+        {note && <Position editor={editor} note={note} />}
+        <span role="status" title={message || doc}>{status === '已保存' && <Check size={13} />}{status}</span>
+        {note && <><span>纯文本</span><button title="恢复默认缩放" onClick={() => scale(0)}>{zoom}%</button>
+          <span className="nb-eol">{note.eol}</span><span>{note.encoding}</span></>}
+      </footer>}
     </section>
     {picker && <Picker label="快速切换笔记" items={entries.map(n => n.path)}
       close={() => setPicker(false)} choose={value => { setPicker(false); void open(value) }} />}

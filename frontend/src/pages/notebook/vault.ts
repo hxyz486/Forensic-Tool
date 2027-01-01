@@ -9,6 +9,8 @@ export interface Note {
   path: string
   content: string
   revision: string
+  encoding: string
+  eol: string
   saved: string
   id: number
   saving?: Promise<boolean>
@@ -38,9 +40,10 @@ export async function api<T>(route: string, data?: unknown, signal?: AbortSignal
 
 let nextId = 0
 export async function readNote(path: string): Promise<Note> {
-  const data = await api<Pick<Note, 'path' | 'content' | 'revision'>>('read?path=' + encodeURIComponent(path))
+  const data = await api<Pick<Note, 'path' | 'content' | 'revision' | 'encoding'>>('read?path=' + encodeURIComponent(path))
   const content = data.content.replace(/\r\n?/g, '\n')
-  return { ...data, content, saved: content, id: ++nextId }
+  const eol = !data.content.includes('\n') || data.content.includes('\r\n') ? 'Windows (CRLF)' : 'Unix (LF)'
+  return { ...data, encoding: data.encoding.replace('utf-8-sig', 'utf-8').toUpperCase(), eol, content, saved: content, id: ++nextId }
 }
 
 // Each tab owns a save queue. A slow response only acknowledges the snapshot it wrote.
@@ -57,6 +60,8 @@ export async function flush(note: Note, notify: () => void, force = false): Prom
     path, content, expected_modified_ns: revision, force,
   }).then(result => {
     note.saved = content
+    note.encoding = 'UTF-8'
+    note.eol = 'Windows (CRLF)'
     note.revision = result.revision
     note.error = undefined
     note.conflict = false
